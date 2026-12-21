@@ -69,7 +69,7 @@ function updateRoundControls(room, boards) {
 function renderRoundFour(room) {
   const unlocked = room.stageUnlocks.global.includes("r4");
   document.querySelector("#r4-status").textContent = unlocked
-    ? "Unlocked · gameplay will be added in a later update."
+    ? "Unlocked · teams can download the starter with python arena.py pull r4."
     : room.stageUnlockBlocks?.r4 || "Ready to unlock";
 }
 

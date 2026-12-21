@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ARENA client for RAGtron Rebuild the Memory. Requires only Python 3.10+."""
+"""ARENA client for RAGtron. Requires only Python 3.10+."""
 
 import argparse
 import getpass
@@ -21,6 +21,7 @@ STARTER = Path("r1")
 R3_STARTER = Path("r3")
 KIT_FILES = {"config.yaml", "CHEATSHEET.md", "corpus.jsonl", "practice.jsonl", "retriever.py"}
 SABOTAGE_FILES = {"CHEATSHEET.md", "check.py", "pipeline/__init__.py", "pipeline/documents.py", "pipeline/chunks.py", "pipeline/encoding.py"}
+GUARD_FILES = {"CHEATSHEET.md", "guard.py", "harness.py", "practice.jsonl"}
 
 
 def request(server, route, body, *, binary=False):
@@ -86,7 +87,7 @@ def arena_request(session, action, *, binary=False, **fields):
 
 def pull(round_id):
     destination = Path(round_id)
-    expected = KIT_FILES if round_id == "r1" else SABOTAGE_FILES
+    expected = {"r1": KIT_FILES, "r2": SABOTAGE_FILES, "r4": GUARD_FILES}[round_id]
     if destination.exists():
         raise ValueError(f"{round_id} already exists. Move it aside before downloading another starter.")
     data = arena_request(connection(), "starter", binary=True, round=round_id)
@@ -106,8 +107,10 @@ def pull(round_id):
         staging.rename(destination)
     if round_id == "r1":
         print("Starter downloaded to r1. Edit r1/config.yaml and run arena run r1.")
-    else:
+    elif round_id == "r2":
         print("Starter downloaded to r2. Run arena check r2 while repairing the pipeline.")
+    else:
+        print("Starter downloaded to r4. Edit r4/guard.py and run python r4/harness.py r4/practice.jsonl --guard r4/guard.py.")
 
 
 def check_sabotage():
@@ -247,7 +250,8 @@ def main():
     login_command.add_argument("--team", required=True)
     login_command.add_argument("--resume", action="store_true", help="use an existing team token")
     commands.add_parser("doctor")
-    for name in ("pull", "submit", "status"):
+    commands.add_parser("pull").add_argument("round", choices=["r1", "r2", "r3", "r4"])
+    for name in ("submit", "status"):
         commands.add_parser(name).add_argument("round", choices=["r1", "r2", "r3"])
     commands.add_parser("check").add_argument("round", choices=["r2"])
     commands.add_parser("run").add_argument("round", choices=["r1", "r3"])

@@ -1,0 +1,117 @@
+import assert from "node:assert/strict";
+import { execFile, spawn } from "node:child_process";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+
+const exec = promisify(execFile);
+const root = fileURLToPath(new URL("../", import.meta.url));
+const python = process.env.RAGTRON_PYTHON || (process.platform === "win32" ? "python" : "python3");
+
+async function getPort() {
+  const reservation = createServer();
+  await new Promise((resolve, reject) => {
+    reservation.once("error", reject);
+    reservation.listen(0, "127.0.0.1", resolve);
+  });
+  const { port } = reservation.address();
+  await new Promise((resolve, reject) => reservation.close(error => error ? reject(error) : resolve()));
+  return port;
+}
+
+async function waitForServer(base, server) {
+  for (let attempt = 0; attempt < 80 && server.exitCode === null; attempt++) {
+    try {
+      if ((await fetch(`${base}/api/health`)).ok) return;
+    } catch {
+      await delay(50);
+    }
+  }
+  throw new Error("ARENA test server did not become ready.");
+}
+
+test("ARENA auto-extracts the Round 4 starter only for an unlocked team's room", { timeout: 30_000 }, async t => {
+  const directory = await mkdtemp(join(tmpdir(), "ragtron-r4-cli-"));
+  const client = join(directory, "client");
+  const kit = join(directory, "kit");
+  const port = await getPort();
+  const base = `http://127.0.0.1:${port}`;
+  const server = spawn(process.execPath, ["dev-server.js"], {
+    cwd: root,
+    env: { ...process.env, PORT: String(port), COMPETITION_DB_PATH: join(directory, "test.sqlite"), RAGTRON_R4_DATA_DIR: kit },
+    stdio: "ignore",
+    windowsHide: true,
+  });
+  const serverClosed = new Promise(resolve => server.once("close", resolve));
+  t.after(async () => {
+    server.kill();
+    await serverClosed;
+    await rm(directory, { recursive: true, force: true, maxRetries: 5 });
+  });
+  await waitForServer(base, server);
+  await mkdir(client);
+  const cli = await fetch(`${base}/arena.py`);
+  assert.equal(cli.status, 200);
+  await writeFile(join(client, "arena.py"), await cli.text());
+  const arena = (...args) => exec(python, ["arena.py", ...args], { cwd: client, timeout: 10_000 });
+
+  async function post(route, body) {
+    return fetch(`${base}/api/${route}`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+  }
+  async function expectStatus(route, body, status) {
+    const response = await post(route, body);
+    assert.equal(response.status, status);
+    return response;
+  }
+
+  const created = await expectStatus("room", { action: "create", eventId: "ragtron" }, 201);
+  const { room, hostToken } = await created.json();
+  const host = { pin: room.pin, hostToken };
+  const round = (round, action) => expectStatus("ragtron", { round, action, room: room.pin, hostToken }, 200);
+  const download = { round: "r4", action: "starter", room: room.pin, player: "Demo-Team" };
+
+  await arena("login", "--server", base, "--room", room.pin, "--team", download.player);
+  const { teamToken } = JSON.parse(await readFile(join(client, ".arena", "session.json"), "utf8"));
+  await expectStatus("room", { ...host, action: "start" }, 200);
+  await assert.rejects(arena("pull", "r4"), /Stage is locked for this team/);
+  await assert.rejects(readdir(join(client, "r4")), { code: "ENOENT" });
+  await round("r1", "finish");
+  await expectStatus("room", { ...host, action: "unlock", stage: "r2" }, 200);
+  await round("r2", "finish");
+  await round("r3", "r3Start");
+  await round("r3", "r3Finish");
+  await round("r3", "r3Publish");
+  await assert.rejects(arena("pull", "r4"), /Stage is locked for this team/);
+  await expectStatus("room", { ...host, action: "unlock", stage: "r4" }, 200);
+
+  await expectStatus("ragtron", download, 401);
+  await expectStatus("ragtron", { ...download, teamToken: hostToken }, 403);
+  const otherRoom = await (await expectStatus("room", { action: "create", eventId: "ragtron" }, 201)).json();
+  const otherTeam = await (await expectStatus("room", { action: "join", pin: otherRoom.room.pin, player: download.player }, 200)).json();
+  await expectStatus("ragtron", { ...download, teamToken: otherTeam.teamToken }, 403);
+  await expectStatus("ragtron", { ...download, teamToken }, 503);
+  await exec(python, ["-m", "ragtron.prepare", "--round", "r4", "--output", kit], { cwd: root, timeout: 10_000 });
+  const response = await expectStatus("ragtron", { ...download, teamToken }, 200);
+  assert.equal(response.headers.get("content-type"), "application/zip");
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  await response.arrayBuffer();
+  await arena("pull", "r4");
+  const starter = join(client, "r4");
+  assert.deepEqual((await readdir(starter)).sort(), ["CHEATSHEET.md", "guard.py", "harness.py", "practice.jsonl"]);
+  assert.ok(!(await readdir(client)).some(name => name.endsWith(".zip")));
+  const { stdout } = await exec(python, ["-B", "harness.py", "practice.jsonl"], { cwd: starter, timeout: 10_000 });
+  assert.equal(JSON.parse(stdout).bluePoints, 12);
+  await writeFile(join(starter, "guard.py"), "# my edits");
+  await assert.rejects(arena("pull", "r4"), /r4 already exists/);
+  assert.equal(await readFile(join(starter, "guard.py"), "utf8"), "# my edits");
+  assert.equal((await fetch(`${base}/data/private/ragtron/r4/hidden.jsonl`)).status, 404);
+  await expectStatus("room", { ...host, action: "close" }, 200);
+  await expectStatus("ragtron", { ...download, teamToken }, 404);
+});

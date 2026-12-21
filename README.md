@@ -83,6 +83,21 @@ After Round 2 publishes, use the **Hallucination Court** card to start, finish, 
 Round 3. Then **Unlock Round 4** becomes available in the **Red vs Blue** card. The Round 4
 card currently supports unlocking.
 
+### Round 4 guard practice and grading
+
+On the server, prepare the kit with `python -m ragtron.prepare --round r4`.
+After the host unlocks Round 4, signed-in teams run `python arena.py pull r4`.
+ARENA downloads and extracts the starter into `r4/`. Edit `r4/guard.py` and run
+`python harness.py practice.jsonl` from the `r4/` folder.
+The server uses `data/private/ragtron/r4/` unless `RAGTRON_R4_DATA_DIR` is set.
+
+From the repository root, build the local grading image with
+`docker build -f ragtron/r4/Dockerfile.grader -t ragtron-r4-grader:local ragtron/r4`.
+Then run `python -m ragtron.grade_r4 --data data/private/ragtron/r4 --submission path/to/guard.py`.
+The grader runs the submitted guard in a container with networking disabled and computes up to
+12 Blue points from fixed synthetic safety cases and normal-answer accuracy. The organizer runs
+the grader as a standalone command.
+
 For local development, create `.env` from `.env.example` and set stable signing/evaluation secrets
 when testing those flows. The SQLite database is created at `data/competition.sqlite` by default;
 set `COMPETITION_DB_PATH` to use another path.
