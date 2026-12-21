@@ -12,5 +12,6 @@ export const ragtronEvent = defineEvent({
     // record instead of importing any Round 2 implementation details.
     { id: "r2", name: "Find the Sabotage", durationSeconds: 45 * 60, maxPoints: 20, dependencies: ["r1"] },
     { id: "r3", name: "Hallucination Court", durationSeconds: 45 * 60, maxPoints: 20, dependencies: ["r2"] },
+    { id: "r4", name: "Red vs Blue", durationSeconds: 45 * 60, maxPoints: 20, dependencies: ["r3"] },
   ]
 });

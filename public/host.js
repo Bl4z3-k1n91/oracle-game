@@ -47,7 +47,11 @@ async function refreshRagtron(pin, action = "board") {
   }
 }
 async function refreshR3(pin, action = "r3Board") { const status=document.querySelector("#r3-status"), progress=document.querySelector("#r3-team-progress"); try { const result=await api("/api/ragtron",{action,room:pin,hostToken:hostSession.hostToken}); if(currentRoom?.pin!==pin)return; status.textContent=`${result.status} · ${Object.values(result.jobs||{}).reduce((a,b)=>a+b,0)} jobs`; r3Start.disabled=result.status!=="waiting";r3Finish.disabled=result.status!=="open";r3Publish.disabled=result.status!=="ready"; progress.innerHTML=(result.teams||[]).length?(result.teams||[]).map(item=>`<span class="tag t-info">${esc(item.team)} · ${esc(item.kind)} · ${esc(item.status)}</span>`).join(" "):"No Round 3 submissions yet.";}catch(error){status.textContent=error.message;progress.textContent="Team progress unavailable.";} }
-r3Start.addEventListener("click",async()=>{await refreshR3(currentRoom.pin,"r3Start");});r3Finish.addEventListener("click",async()=>{await refreshR3(currentRoom.pin,"r3Finish");});r3Publish.addEventListener("click",async()=>{await refreshR3(currentRoom.pin,"r3Publish");});
+r3Start.addEventListener("click",async()=>{await refreshR3(currentRoom.pin,"r3Start");});r3Finish.addEventListener("click",async()=>{await refreshR3(currentRoom.pin,"r3Finish");});
+r3Publish.addEventListener("click", async () => {
+  await refreshR3(currentRoom.pin, "r3Publish");
+  await refreshRoom().catch(error => { message.textContent = error.message; });
+});
 
 ragtronFinish.addEventListener("click", async () => {
   if (!currentRoom || !window.confirm("Close Round 1 submissions and publish scores once grading finishes?")) return;
@@ -66,9 +70,12 @@ function renderRoom(room) {
     : "Waiting for participants.";
 
   const unlocked = new Set(room.stageUnlocks.global);
-  document.querySelector("#stage-controls").innerHTML = room.event.stages.map(stage =>
-    `<div class="tag ${unlocked.has(stage.id) ? "t-success" : "t-info"}">${esc(stage.name)} · ${esc(stage.id)} · ${unlocked.has(stage.id) ? "unlocked" : "locked"}${unlocked.has(stage.id) ? "" : ` <button type="button" data-unlock-stage="${esc(stage.id)}">Unlock</button>`}</div>`
-  ).join(" ");
+  document.querySelector("#stage-controls").innerHTML = room.event.stages.map(stage => {
+    const isUnlocked = unlocked.has(stage.id);
+    const blockedReason = room.stageUnlockBlocks?.[stage.id];
+    const unlockButton = isUnlocked ? "" : ` <button type="button" data-unlock-stage="${esc(stage.id)}"${blockedReason ? " disabled" : ""}>Unlock</button>`;
+    return `<div class="tag ${isUnlocked ? "t-success" : "t-info"}">${esc(stage.name)} · ${esc(stage.id)} · ${isUnlocked ? "unlocked" : "locked"}${unlockButton}${blockedReason ? ` <span>${esc(blockedReason)}</span>` : ""}</div>`;
+  }).join(" ");
   document.querySelectorAll("[data-unlock-stage]").forEach(button => {
     button.addEventListener("click", async () => {
       button.disabled = true;

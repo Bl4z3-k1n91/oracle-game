@@ -13,7 +13,7 @@ after(() => { database.close(); rmSync(directory, { recursive: true, force: true
 
 test("RAGtron declares the ordered Round 2 and Round 3 contracts", () => {
   const stages = getEvent("ragtron").stages;
-  assert.deepEqual(stages.map(stage => stage.id), ["r1", "r2", "r3"]);
+  assert.deepEqual(stages.slice(0, 3).map(stage => stage.id), ["r1", "r2", "r3"]);
   assert.deepEqual(stages.find(stage => stage.id === "r3"), {
     id: "r3", name: "Hallucination Court", durationSeconds: 45 * 60, maxPoints: 20, dependencies: ["r2"],
   });
