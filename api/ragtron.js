@@ -1,15 +1,24 @@
 import { json } from "./_gateway.js";
 import { roundAction } from "../events/ragtron/round-one.js";
 import { r3Action, r3Board } from "../events/ragtron/round-three.js";
+import { roundTwoAction } from "../events/ragtron/round-two.js";
 
-export default function handler(req, res) {
+export default async function handler(req, res) {
   if (req.method !== "POST") return json(res, 405, { error: "POST required" });
   res.setHeader("Cache-Control", "no-store");
   try {
-    const result = req.body?.action === "r3Board" ? r3Board(req.body || {}) : String(req.body?.action || "").startsWith("r3") ? r3Action(req.body || {}) : roundAction(req.body || {});
+    const body = req.body || {};
+    const round = String(body.action || "").startsWith("r3") ? "r3" : body.round ?? "r1";
+    let result;
+    switch (round) {
+      case "r1": result = roundAction(body); break;
+      case "r2": result = await roundTwoAction(body); break;
+      case "r3": result = body.action === "r3Board" ? r3Board(body) : r3Action(body); break;
+      default: return json(res, 400, { error: "Unknown RAGtron round." });
+    }
     if (Buffer.isBuffer(result)) {
       res.setHeader("Content-Type", "application/zip");
-      res.setHeader("Content-Disposition", `attachment; filename="${String(req.body?.action || "") === "r3Starter" ? "ragtron-r3.zip" : "ragtron-r1.zip"}"`);
+      res.setHeader("Content-Disposition", `attachment; filename="ragtron-${round}.zip"`);
       return res.end(result);
     }
     return json(res, req.body?.action === "submit" ? 202 : 200, result);
