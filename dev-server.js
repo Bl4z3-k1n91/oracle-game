@@ -86,9 +86,9 @@ const server = http.createServer(async (req, res) => {
     req.on("data", (chunk) => {
       if (oversized) return;
       receivedBytes += chunk.length;
-      if (routeName === "ragtron" && receivedBytes > 16 * 1024) {
+      if (routeName === "ragtron" && receivedBytes > 64 * 1024) {
         oversized = true;
-        res.status(413).json({ error: "Round 1 requests must be under 16 KiB." });
+        res.status(413).json({ error: "ARENA requests must be under 64 KiB." });
         return;
       }
       if (routeName === "ragtron-r3" && receivedBytes > 80 * 1024) { oversized = true; res.status(413).json({ error: "Round 3 requests must be under 80 KiB." }); return; }

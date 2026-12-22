@@ -1,5 +1,11 @@
-const room = new URLSearchParams(location.search).get("room");
-const round = new URLSearchParams(location.search).get("round") || "r1";
+const parameters = new URLSearchParams(location.search);
+const room = parameters.get("room");
+const requestedRound = parameters.get("round");
+const round = ["r2", "r3"].includes(requestedRound) ? requestedRound : "r1";
+if (round === "r2") {
+  document.querySelector("#round-title").textContent = "Find the Sabotage";
+  document.querySelector("#metric").textContent = "Checks passed";
+}
 const status = document.querySelector("#round-status");
 const body = document.querySelector("#leaderboard");
 const results = document.querySelector("#results");
@@ -21,7 +27,7 @@ async function refresh() {
     const response = await fetch("/api/ragtron", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: round === "r3" ? "r3Board" : "board", room })
+      body: JSON.stringify({ action: round === "r3" ? "r3Board" : "board", room, round })
     });
     const board = await response.json();
     if (!response.ok) throw new Error(board.error);
@@ -30,7 +36,10 @@ async function refresh() {
     results.hidden = board.status !== "published";
     body.replaceChildren(...board.leaderboard.map((entry, index) => {
       const row = document.createElement("tr");
-      const values = round === "r3" ? [index + 1, entry.team, Number(entry.f1).toFixed(3), Number(entry.precision).toFixed(3), Number(entry.recall).toFixed(3), `${entry.points.toFixed(2)} / ${board.maxPoints}`] : [index + 1, entry.team, `${entry.hits}/${entry.total}`, `${entry.points.toFixed(2)} / ${board.maxPoints}`];
+      const metrics = round === "r3"
+        ? [entry.f1, entry.precision, entry.recall].map(value => Number(value).toFixed(3))
+        : [round === "r2" ? `${entry.checksPassed}/8` : `${entry.hits}/${entry.total}`];
+      const values = [index + 1, entry.team, ...metrics, `${entry.points.toFixed(2)} / ${board.maxPoints}`];
       for (const value of values) {
         row.insertCell().textContent = value;
       }
