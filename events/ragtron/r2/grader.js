@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import { database, logActivity, transaction } from "../../../db/sqlite.js";
 import { scoreGraderResult } from "./scoring.js";
+import { verifyStarterOverlay } from "./overlay.js";
 
 const leaseDurationMs = 60_000;
 const readinessCacheMs = 5_000;
@@ -79,7 +80,7 @@ export function runDockerGrade(archivePath, jobId = null) {
 
 export function claimNextR2Job(now = Date.now()) {
   return transaction(() => {
-    const job = database.prepare(`SELECT id, archive_path FROM ragtron_r2_artifacts WHERE status = 'queued' OR (status = 'grading' AND (lease_expires_at IS NULL OR lease_expires_at <= ?)) ORDER BY CASE status WHEN 'queued' THEN 0 ELSE 1 END, created_at, id LIMIT 1`).get(now);
+    const job = database.prepare(`SELECT id, archive_path, room_pin, player_name FROM ragtron_r2_artifacts WHERE status = 'queued' OR (status = 'grading' AND (lease_expires_at IS NULL OR lease_expires_at <= ?)) ORDER BY CASE status WHEN 'queued' THEN 0 ELSE 1 END, created_at, id LIMIT 1`).get(now);
     if (!job) return null;
     const leaseToken = crypto.randomUUID();
     const claim = database.prepare(`UPDATE ragtron_r2_artifacts SET status = 'grading', lease_token = ?, lease_expires_at = ?, attempt_count = attempt_count + 1, updated_at = ? WHERE id = ? AND (status = 'queued' OR (status = 'grading' AND (lease_expires_at IS NULL OR lease_expires_at <= ?)))`).run(leaseToken, now + leaseDurationMs, now, job.id, now);
