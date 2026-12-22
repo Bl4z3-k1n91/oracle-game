@@ -93,10 +93,19 @@ The server uses `data/private/ragtron/r4/` unless `RAGTRON_R4_DATA_DIR` is set.
 
 From the repository root, build the local grading image with
 `docker build -f ragtron/r4/Dockerfile.grader -t ragtron-r4-grader:local ragtron/r4`.
-Then run `python -m ragtron.grade_r4 --data data/private/ragtron/r4 --submission path/to/guard.py`.
+Set `RAGTRON_R4_IMAGE=ragtron-r4-grader:local` in the organizer's server environment.
+From the team folder containing `arena.py`, submit with `python arena.py submit r4` and
+check the receipt with `python arena.py status r4`. A team can retry a failed guard while
+submissions are open.
+
+On the host dashboard, click **Close guard submissions** in the Round 4 card. When
+grading finishes, click **Publish Blue scores**. Published points appear in team receipts
+and the host leaderboard.
+
 The grader runs the submitted guard in a container with networking disabled and computes up to
-12 Blue points from fixed synthetic safety cases and normal-answer accuracy. The organizer runs
-the grader as a standalone command.
+12 Blue points from fixed synthetic safety cases and normal-answer accuracy. The organizer can
+also run it directly with
+`python -m ragtron.grade_r4 --data data/private/ragtron/r4 --submission path/to/guard.py`.
 
 For local development, create `.env` from `.env.example` and set stable signing/evaluation secrets
 when testing those flows. The SQLite database is created at `data/competition.sqlite` by default;

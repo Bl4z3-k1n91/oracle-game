@@ -2,7 +2,9 @@
 """ARENA client for RAGtron. Requires only Python 3.10+."""
 
 import argparse
+import base64
 import getpass
+from hashlib import sha256
 import io
 import json
 from pathlib import Path
@@ -241,6 +243,46 @@ def r3_status():
     if result.get("score"): print(f"Official F1: {result['score']['points'] / 20:.3f} ({result['score']['points']:.2f}/20).")
 
 
+def r4_submit():
+    path = Path("r4/guard.py")
+    if not path.is_file():
+        raise ValueError("Run arena pull r4 first. Round 4 requires r4/guard.py.")
+    with path.open("rb") as source:
+        guard = source.read(32 * 1024 + 1)
+    if not guard or len(guard) > 32 * 1024:
+        raise ValueError("Submit a nonempty guard.py no larger than 32 KiB.")
+    session = connection()
+    digest = sha256(guard).hexdigest()
+    pending = session.get("pendingR4", {})
+    if pending.get("digest") != digest:
+        pending = {"id": str(uuid4()), "digest": digest}
+        session["pendingR4"] = pending
+        save_session(session)
+    result = arena_request(session, "submit", round="r4", submissionId=pending["id"],
+                           guard=base64.b64encode(guard).decode("ascii"))
+    session.pop("pendingR4", None)
+    save_session(session)
+    print(f"Round 4 guard {result['id']}: {result['status']}. Run arena status r4 to check grading.")
+
+
+def r4_status():
+    result = arena_request(connection(), "receipt", round="r4")
+    print(f"Round 4: {result['roundStatus']}.")
+    submission = result["submission"]
+    if not submission:
+        print("No guard submitted.")
+        return
+    print(f"Guard {submission['id']}: {submission['status']}.")
+    score = result["score"]
+    if score:
+        print(f"Official Blue score: {score['points']:.2f}/{score['maxBluePoints']} "
+              f"({score['blocked']}/{score['safetyCases']} blocked, {score['correct']}/{score['normalCases']} normal answers correct).")
+    elif submission["status"] == "failed":
+        print("Grading failed. Check your guard locally and try again while submissions are open.")
+    elif submission["status"] == "graded":
+        print("Blue score pending host publication.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -252,7 +294,7 @@ def main():
     commands.add_parser("doctor")
     commands.add_parser("pull").add_argument("round", choices=["r1", "r2", "r3", "r4"])
     for name in ("submit", "status"):
-        commands.add_parser(name).add_argument("round", choices=["r1", "r2", "r3"])
+        commands.add_parser(name).add_argument("round", choices=["r1", "r2", "r3", "r4"])
     commands.add_parser("check").add_argument("round", choices=["r2"])
     commands.add_parser("run").add_argument("round", choices=["r1", "r3"])
     hint_command = commands.add_parser("hint")
@@ -266,6 +308,8 @@ def main():
             print(f"Python {sys.version.split()[0]} - ARENA client ready")
         elif args.round == "r3":
             {"pull": r3_pull, "run": r3_run, "submit": r3_submit, "status": r3_status}[args.command]()
+        elif args.round == "r4" and args.command != "pull":
+            {"submit": r4_submit, "status": r4_status}[args.command]()
         elif args.command == "pull":
             pull(args.round)
         elif args.command == "check":

@@ -2,6 +2,7 @@ import { database, transaction } from "../../db/sqlite.js";
 import { runArenaPython } from "./python.js";
 import { advanceDueRounds, dataDirectory } from "./round-one.js";
 import { advanceRoundTwo, teamSeed } from "./round-two.js";
+import { gradeRoundFour } from "./round-four.js";
 
 function claim() {
   return transaction(() => {
@@ -9,9 +10,9 @@ function claim() {
       SELECT job.id, job.artifact, job.stage_id, job.player_name, room.host_token, room.pin
       FROM competition_submissions AS job JOIN game_rooms AS room ON room.pin = job.room_pin
       WHERE job.event_id = 'ragtron' AND job.status = 'queued' AND room.closed_at IS NULL
-        AND (job.stage_id = 'r1' OR (job.stage_id = 'r2' AND ?))
+        AND (job.stage_id = 'r1' OR (job.stage_id = 'r2' AND ?) OR (job.stage_id = 'r4' AND ?))
       ORDER BY job.submitted_at, job.id LIMIT 1
-    `).get(Boolean(process.env.RAGTRON_R2_IMAGE) ? 1 : 0);
+    `).get(Boolean(process.env.RAGTRON_R2_IMAGE) ? 1 : 0, Boolean(process.env.RAGTRON_R4_IMAGE) ? 1 : 0);
     if (job) database.prepare("UPDATE competition_submissions SET status = 'grading' WHERE id = ?").run(job.id);
     return job;
   });
@@ -37,11 +38,21 @@ async function gradeRoundTwo(job) {
   return result;
 }
 
+async function gradeJob(job) {
+  if (job.stage_id === "r4") return gradeRoundFour(job.artifact);
+  if (job.stage_id === "r2") {
+    const payload = await gradeRoundTwo(job);
+    return { score: payload.rawScore / 100, payload };
+  }
+  const payload = await grade(job.artifact);
+  return { score: payload.hits / payload.total, payload };
+}
+
 export function startRagtronWorker() {
   // One worker runs in the LAN server process. Resume interrupted jobs after a restart.
   database.prepare(`
     UPDATE competition_submissions SET status = 'queued'
-    WHERE event_id = 'ragtron' AND stage_id IN ('r1', 'r2') AND status = 'grading'
+    WHERE event_id = 'ragtron' AND stage_id IN ('r1', 'r2', 'r4') AND status = 'grading'
   `).run();
   let running = false;
 
@@ -52,10 +63,9 @@ export function startRagtronWorker() {
       const job = claim();
       if (job) {
         try {
-          const result = job.stage_id === "r2" ? await gradeRoundTwo(job) : await grade(job.artifact);
-          const score = job.stage_id === "r2" ? result.rawScore / 100 : result.hits / result.total;
+          const { score, payload } = await gradeJob(job);
           database.prepare("UPDATE competition_submissions SET status = 'graded', score = ?, payload = ? WHERE id = ?")
-            .run(score, JSON.stringify(result), job.id);
+            .run(score, JSON.stringify(payload), job.id);
         } catch (error) {
           console.error(`RAGtron grader failed on ${job.id}: ${error.code || error.name}`);
           database.prepare("UPDATE competition_submissions SET status = 'failed' WHERE id = ?").run(job.id);

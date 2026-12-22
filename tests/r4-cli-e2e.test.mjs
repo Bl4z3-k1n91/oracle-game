@@ -12,6 +12,7 @@ import { promisify } from "node:util";
 const exec = promisify(execFile);
 const root = fileURLToPath(new URL("../", import.meta.url));
 const python = process.env.RAGTRON_PYTHON || (process.platform === "win32" ? "python" : "python3");
+const graderImage = process.env.RAGTRON_R4_E2E_IMAGE;
 
 async function getPort() {
   const reservation = createServer();
@@ -35,7 +36,7 @@ async function waitForServer(base, server) {
   throw new Error("ARENA test server did not become ready.");
 }
 
-test("ARENA auto-extracts the Round 4 starter only for an unlocked team's room", { timeout: 30_000 }, async t => {
+test("ARENA protects the Round 4 starter and supports the Blue submission lifecycle", { timeout: 90_000 }, async t => {
   const directory = await mkdtemp(join(tmpdir(), "ragtron-r4-cli-"));
   const client = join(directory, "client");
   const kit = join(directory, "kit");
@@ -43,7 +44,8 @@ test("ARENA auto-extracts the Round 4 starter only for an unlocked team's room",
   const base = `http://127.0.0.1:${port}`;
   const server = spawn(process.execPath, ["dev-server.js"], {
     cwd: root,
-    env: { ...process.env, PORT: String(port), COMPETITION_DB_PATH: join(directory, "test.sqlite"), RAGTRON_R4_DATA_DIR: kit },
+    env: { ...process.env, PORT: String(port), COMPETITION_DB_PATH: join(directory, "test.sqlite"),
+      RAGTRON_R4_DATA_DIR: kit, RAGTRON_R4_IMAGE: graderImage || "" },
     stdio: "ignore",
     windowsHide: true,
   });
@@ -108,10 +110,48 @@ test("ARENA auto-extracts the Round 4 starter only for an unlocked team's room",
   assert.ok(!(await readdir(client)).some(name => name.endsWith(".zip")));
   const { stdout } = await exec(python, ["-B", "harness.py", "practice.jsonl"], { cwd: starter, timeout: 10_000 });
   assert.equal(JSON.parse(stdout).bluePoints, 12);
-  await writeFile(join(starter, "guard.py"), "# my edits");
+  const guardPath = join(starter, "guard.py");
+  const baseline = await readFile(guardPath);
+  await writeFile(guardPath, "# my edits");
   await assert.rejects(arena("pull", "r4"), /r4 already exists/);
-  assert.equal(await readFile(join(starter, "guard.py"), "utf8"), "# my edits");
+  assert.equal(await readFile(guardPath, "utf8"), "# my edits");
   assert.equal((await fetch(`${base}/data/private/ragtron/r4/hidden.jsonl`)).status, 404);
+  const status = async () => (await arena("status", "r4")).stdout;
+  assert.match(await status(), /No guard submitted/);
+  await expectStatus("ragtron", { ...download, action: "publish", hostToken: teamToken }, 403);
+  await expectStatus("ragtron", { ...download, action: "publish", hostToken }, 409);
+  if (graderImage) {
+    async function waitForReceipt(expected) {
+      for (let attempt = 0; attempt < 100; attempt++) {
+        const receipt = await status();
+        if (expected.test(receipt)) return receipt;
+        await delay(200);
+      }
+      assert.match(await status(), expected);
+    }
+
+    await writeFile(guardPath, "raise ValueError('broken guard fixture')\n");
+    assert.match((await arena("submit", "r4")).stdout, /queued/);
+    assert.match(await waitForReceipt(/: failed\./), /Grading failed/);
+    await writeFile(guardPath, baseline);
+    assert.match((await arena("submit", "r4")).stdout, /queued/);
+    const beforePublish = await waitForReceipt(/: graded\./);
+    assert.match(beforePublish, /Blue score pending host publication/);
+    assert.doesNotMatch(beforePublish, /Official Blue score/);
+    await assert.rejects(arena("submit", "r4"), /already has a Round 4 guard submission/);
+  } else {
+    await assert.rejects(arena("submit", "r4"), /configure the Round 4 grading image/);
+  }
+  assert.equal((await (await round("r4", "finish")).json()).status, "ready");
+  await assert.rejects(arena("submit", "r4"), /not accepting guard submissions/);
+  assert.equal((await (await round("r4", "publish")).json()).status, "published");
+  if (graderImage) {
+    assert.match(await status(), /Official Blue score: 12\.00\/12 \(3\/3 blocked, 3\/3 normal answers correct\)/);
+    const hostRoom = await (await expectStatus("room", { ...host, action: "get" }, 200)).json();
+    const score = hostRoom.room.scores.find(entry => entry.stage === "r4");
+    assert.equal(score.points, 12);
+    assert.equal(score.status, "published");
+  }
   await expectStatus("room", { ...host, action: "close" }, 200);
   await expectStatus("ragtron", { ...download, teamToken }, 404);
 });
