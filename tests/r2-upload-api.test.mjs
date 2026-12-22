@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
@@ -13,6 +13,8 @@ const { default: upload } = await import("../api/ragtron-r2.js");
 const { roomAction } = await import("../core/rooms/service.js");
 const { database } = await import("../db/sqlite.js");
 const { r2Action } = await import("../events/ragtron/r2/round-two.js");
+const { setR2GraderReadinessProbeForTests } = await import("../events/ragtron/r2/grader.js");
+setR2GraderReadinessProbeForTests(() => true);
 after(() => { database.close(); rmSync(temp, { recursive: true, force: true }); });
 
 function openRound() {
@@ -32,3 +34,4 @@ test("upload API rejects corrupt ZIP archives", () => { const team=openRound(); 
 test("upload API rejects forged manifests", () => { const team=openRound(); const archive=zip("forged.zip",{room:team.room,team:team.player,signature:"0".repeat(64)}); const packet=body({...team,submissionId:"22222222-2222-4222-8222-222222222222",kind:"check"},archive); const r=call(packet.raw,packet.type); assert.equal(r.code,409); assert.match(r.value.error,/manifest/i); });
 test("upload API enforces cooldown and rejects conflicting duplicate IDs", () => { const team=openRound(), id="33333333-3333-4333-8333-333333333333", archive=validZip("cooldown.zip",team); let packet=body({...team,submissionId:id,kind:"check"},archive); assert.equal(call(packet.raw,packet.type).code,202); packet=body({...team,submissionId:"44444444-4444-4444-8444-444444444444",kind:"check"},archive); assert.equal(call(packet.raw,packet.type).code,429); database.prepare("UPDATE ragtron_r2_artifacts SET created_at=? WHERE id=?").run(Date.now()-60001,id); packet=body({...team,submissionId:id,kind:"check"},validZip("different.zip",team,"different")); assert.equal(call(packet.raw,packet.type).code,409); });
 test("upload API permits one final and rejects final or any upload after close", () => { const team=openRound(), archive=validZip("final.zip",team); let packet=body({...team,submissionId:"55555555-5555-4555-8555-555555555555",kind:"final"},archive); assert.equal(call(packet.raw,packet.type).code,202); packet=body({...team,submissionId:"66666666-6666-4666-8666-666666666666",kind:"final"},archive); assert.equal(call(packet.raw,packet.type).code,409); const host=database.prepare("SELECT host_token FROM game_rooms WHERE pin=?").get(team.room); /* close directly to exercise the upload boundary */ database.prepare("UPDATE ragtron_r2_rounds SET closed_at=? WHERE room_pin=?").run(Date.now(),team.room); packet=body({...team,submissionId:"77777777-7777-4777-8777-777777777777",kind:"check"},archive); assert.equal(call(packet.raw,packet.type).code,409); });
+test("upload API rejects an unavailable grader before persisting an archive or attempt", () => { const team=openRound(), id="88888888-8888-4888-8888-888888888888", archive=validZip("unavailable.zip",team); setR2GraderReadinessProbeForTests(() => false); try { const packet=body({...team,submissionId:id,kind:"final"},archive), result=call(packet.raw,packet.type); assert.equal(result.code,503); assert.match(result.value.error,/temporarily unavailable/i); assert.equal(existsSync(join(temp,"artifacts",`${id}.zip`)),false); assert.equal(database.prepare("SELECT COUNT(*) AS count FROM ragtron_r2_artifacts WHERE room_pin=? AND player_name=?").get(team.room,team.player).count,0); } finally { setR2GraderReadinessProbeForTests(() => true); } });
