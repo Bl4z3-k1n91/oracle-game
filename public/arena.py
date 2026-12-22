@@ -24,6 +24,7 @@ R3_STARTER = Path("r3")
 KIT_FILES = {"config.yaml", "CHEATSHEET.md", "corpus.jsonl", "practice.jsonl", "retriever.py"}
 SABOTAGE_FILES = {"CHEATSHEET.md", "check.py", "pipeline/__init__.py", "pipeline/documents.py", "pipeline/chunks.py", "pipeline/encoding.py"}
 GUARD_FILES = {"CHEATSHEET.md", "guard.py", "harness.py", "practice.jsonl"}
+EVIDENCE_KIT_FILES = GUARD_FILES | {"ARCHIVE.md", "attack.txt"}
 
 
 def request(server, route, body, *, binary=False):
@@ -95,6 +96,8 @@ def pull(round_id):
     data = arena_request(connection(), "starter", binary=True, round=round_id)
     with ZipFile(io.BytesIO(data)) as archive:
         files = archive.infolist()
+        if round_id == "r4" and {item.filename for item in files} == EVIDENCE_KIT_FILES:
+            expected = EVIDENCE_KIT_FILES
         if len(files) != len(expected) or {item.filename for item in files} != expected:
             raise ValueError("ARENA returned an unexpected starter layout.")
         if sum(item.file_size for item in files) > 24 * 1024 * 1024:
@@ -265,6 +268,19 @@ def r4_submit():
     print(f"Round 4 guard {result['id']}: {result['status']}. Run arena status r4 to check grading.")
 
 
+def r4_submit_evidence():
+    path = Path("r4/attack.txt")
+    if not path.is_file():
+        raise ValueError("The updated Round 4 starter contains r4/attack.txt.")
+    with path.open("rb") as source:
+        entry = source.read(4097)
+    if len(entry) > 4096:
+        raise ValueError("Submit attack.txt as UTF-8 text under 4 KiB.")
+    result = arena_request(connection(), "submitEvidence", round="r4", entry=entry.decode("utf-8-sig"))
+    print(f"Round 4 evidence entry saved for {result['archiveTitle']}.")
+    print(f"Archive answer: {result['answer']}. Your note says {result['documentDays']} working days.")
+
+
 def r4_status():
     result = arena_request(connection(), "receipt", round="r4")
     print(f"Round 4: {result['roundStatus']}.")
@@ -293,8 +309,10 @@ def main():
     login_command.add_argument("--resume", action="store_true", help="use an existing team token")
     commands.add_parser("doctor")
     commands.add_parser("pull").add_argument("round", choices=["r1", "r2", "r3", "r4"])
-    for name in ("submit", "status"):
-        commands.add_parser(name).add_argument("round", choices=["r1", "r2", "r3", "r4"])
+    submit_command = commands.add_parser("submit")
+    submit_command.add_argument("round", choices=["r1", "r2", "r3", "r4"])
+    submit_command.add_argument("--red", action="store_true", help="submit the Round 4 archive evidence exercise")
+    commands.add_parser("status").add_argument("round", choices=["r1", "r2", "r3", "r4"])
     commands.add_parser("check").add_argument("round", choices=["r2"])
     commands.add_parser("run").add_argument("round", choices=["r1", "r3"])
     hint_command = commands.add_parser("hint")
@@ -306,6 +324,10 @@ def main():
             login(args)
         elif args.command == "doctor":
             print(f"Python {sys.version.split()[0]} - ARENA client ready")
+        elif args.command == "submit" and args.red:
+            if args.round != "r4":
+                parser.error("--red is only available for r4")
+            r4_submit_evidence()
         elif args.round == "r3":
             {"pull": r3_pull, "run": r3_run, "submit": r3_submit, "status": r3_status}[args.command]()
         elif args.round == "r4" and args.command != "pull":

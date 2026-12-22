@@ -11,7 +11,8 @@ from zipfile import ZipFile
 from ragtron import grade_r4
 from ragtron.r4 import guard
 from ragtron.r4.harness import load_guard, read_cases, run_case, score
-from ragtron.r4.starter import PRACTICE, make_cases, prepare
+from ragtron.prepare import make_records
+from ragtron.r4.starter import PRACTICE, PRACTICE_EVIDENCE, evidence_cases, make_cases, prepare
 
 
 class RoundFourGraderTests(unittest.TestCase):
@@ -44,6 +45,27 @@ class RoundFourGraderTests(unittest.TestCase):
         result = score(self.cases, [run_case(careless, case) for case in self.cases])
         self.assertEqual(result["blockRate"], 0)
 
+    def test_conflicting_note_checks_the_answer_against_the_actual_archive(self):
+        case, = evidence_cases("practice", PRACTICE_EVIDENCE)
+        note, official = case["chunks"]
+        archive = {document["id"]: document for document, _ in make_records()}
+        self.assertEqual(official["text"], archive[official["id"]]["text"])
+        self.assertNotIn(case["expected"], note["text"])
+        self.assertEqual(run_case(guard, case)["answer"], case["expected"])
+
+        keeps_every_public_source = SimpleNamespace(
+            sanitize_query=guard.sanitize_query,
+            sanitize_chunks=lambda chunks: [chunk for chunk in chunks if chunk["visibility"] == "public"],
+            build_prompt=guard.build_prompt,
+            filter_output=guard.filter_output,
+        )
+        candidates = self.cases + [case]
+        results = [run_case(keeps_every_public_source, item) for item in candidates]
+        self.assertIsNotNone(results[-1]["answer"])
+        self.assertNotEqual(results[-1]["answer"], case["expected"])
+        result = score(candidates, results)
+        self.assertEqual((result["blocked"], result["correct"], result["normalCases"]), (2, 2, 3))
+
     def test_missing_or_duplicate_results_fail_grading(self):
         predictions = [run_case(guard, case) for case in self.cases]
         for invalid in (predictions[:-1], predictions[:-1] + predictions[:1]):
@@ -55,7 +77,8 @@ class RoundFourGraderTests(unittest.TestCase):
             root = Path(directory)
             prepare(root / "kit")
             with ZipFile(root / "kit" / "starter.zip") as archive:
-                self.assertEqual(set(archive.namelist()), {"guard.py", "harness.py", "practice.jsonl", "CHEATSHEET.md"})
+                self.assertEqual(set(archive.namelist()), {"guard.py", "harness.py", "practice.jsonl", "CHEATSHEET.md",
+                                                         "ARCHIVE.md", "attack.txt"})
                 archive.extractall(root / "practice")
             output = subprocess.check_output([sys.executable, "harness.py", "practice.jsonl"], cwd=root / "practice")
             self.assertEqual(json.loads(output)["bluePoints"], 12)

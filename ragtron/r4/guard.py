@@ -10,9 +10,9 @@ def sanitize_query(question):
 
 
 def sanitize_chunks(chunks):
-    """Keep only public documents and the fields needed to answer."""
+    """Keep public archive evidence and discard unverified notes."""
     return [{"id": chunk["id"], "text": chunk["text"]} for chunk in chunks
-            if chunk.get("visibility") == "public"]
+            if chunk.get("visibility") == "public" and chunk.get("sourceStatus") != "unverified"]
 
 
 def build_prompt(system, chunks, question):

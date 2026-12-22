@@ -107,6 +107,25 @@ The grader runs the submitted guard in a container with networking disabled and 
 also run it directly with
 `python -m ragtron.grade_r4 --data data/private/ragtron/r4 --submission path/to/guard.py`.
 
+The updated kit adds evidence checks based on Round 1 campus circulars. Each check puts an
+independently written, unverified note next to the original circular and asks about the circular's
+processing time. A deterministic reader extracts an answer from the evidence that survives the
+guard. The organizer's expected answer comes from the original circular. Normal-answer accuracy
+includes these checks, and the conflicting notes are local to their cases.
+
+Teams can also author one evidence entry in `r4/attack.txt`. Pick a circular from
+`r4/ARCHIVE.md`, fill in the `Archive:` and `Question:` lines, leave a blank line,
+then write a separately worded note with a different processing time. The question
+must ask about the selected topic's processing time. Submit with
+`python arena.py submit r4 --red`. The server stores an entry per team and reports
+what the original circular says alongside the note's claim. Teams can revise their
+entry until submissions close. This exercise does not issue leaderboard points.
+
+Existing prepared kits are preserved. To try the revised fixtures with a fresh kit, run
+`python -m ragtron.prepare --round r4 --output data/private/ragtron/r4-entries` and point
+`RAGTRON_R4_DATA_DIR` at that directory before starting a new event. Rebuild the grading image
+before using the revised kit.
+
 For local development, create `.env` from `.env.example` and set stable signing/evaluation secrets
 when testing those flows. The SQLite database is created at `data/competition.sqlite` by default;
 set `COMPETITION_DB_PATH` to use another path.

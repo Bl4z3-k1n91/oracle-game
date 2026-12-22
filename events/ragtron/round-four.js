@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { fail, requireHost, requireRoom, requireTeam, requireTeamStage, roomEvent } from "../../core/rooms/access.js";
 import { database, logActivity, transaction } from "../../db/sqlite.js";
 import { runArenaPython } from "./python.js";
+import { saveEvidenceEntry } from "./round-four-evidence.js";
 
 const defaultData = fileURLToPath(new URL("../../data/private/ragtron/r4/", import.meta.url));
 const bluePoints = 12;
@@ -137,16 +138,21 @@ function hostBoard(room, state) {
 export function roundFourAction(body) {
   const { action, room: pin, player, teamToken, hostToken } = body;
   if (action === "starter") return starter(body);
-  if (!["submit", "receipt", "board", "finish", "publish"].includes(action)) fail(400, "Unknown Round 4 action.");
+  if (!["submit", "submitEvidence", "receipt", "board", "finish", "publish"].includes(action)) fail(400, "Unknown Round 4 action.");
 
   return transaction(() => {
-    const room = action === "submit" ? requireTeamStage(pin, player, teamToken, "r4") : requireRoom(pin);
+    const teamSubmission = action === "submit" || action === "submitEvidence";
+    const room = teamSubmission ? requireTeamStage(pin, player, teamToken, "r4") : requireRoom(pin);
     if (action === "receipt") requireTeam(room, player, teamToken);
-    else if (action !== "submit") requireHost(room, hostToken);
+    else if (!teamSubmission) requireHost(room, hostToken);
     const stage = stageFor(room);
     const now = Date.now();
     const state = roundState(room, stage, now);
     if (action === "submit") return submit(room, body, state, now);
+    if (action === "submitEvidence") {
+      if (state.status !== "open") fail(409, "Round 4 is not accepting evidence entries.");
+      return saveEvidenceEntry(room, player, body.entry, dataDirectory(), now);
+    }
     if (action === "receipt") return receipt(room, player, state);
     if (action === "board") return hostBoard(room, state);
     if (action === "finish") {
