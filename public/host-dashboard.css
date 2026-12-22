@@ -24,3 +24,90 @@
 .stage-pill{display:inline-flex;align-items:center;padding:4px 7px;border-radius:999px;background:var(--primary-soft);color:var(--primary);font:9px var(--host-mono)}
 @media(max-width:1100px){.inspector-summary{grid-template-columns:repeat(3,1fr)}.inspect-grid{grid-template-columns:repeat(2,1fr)}}
 @media(max-width:720px){.inspector-head{align-items:stretch;flex-direction:column}.inspector-select{min-width:0;width:100%}.inspector-summary{grid-template-columns:1fr 1fr}.inspect-grid{grid-template-columns:1fr}.leaderboard-score-bar{display:none}.data-table{min-width:880px}}
+
+.content [hidden] { display: none !important; }
+.content button:disabled,
+.content button:disabled:hover {
+  color: #9ca3af;
+  background: #242b38;
+  border-color: #374151;
+  box-shadow: none;
+  cursor: not-allowed;
+  transform: none;
+}
+.host-event-select {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--t-muted);
+}
+.host-event-select select {
+  max-width: 100%;
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--t-base);
+  background: var(--bg-card);
+  color-scheme: dark;
+}
+.host-rounds-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.host-rounds-heading h2 {
+  margin: 0;
+  font-size: 1.35rem;
+}
+.host-round-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.host-round {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+  padding: clamp(16px, 2vw, 24px);
+  animation: none;
+}
+.host-round h3 {
+  margin: 4px 0 0;
+  font-size: 1.2rem;
+}
+.host-round-status {
+  margin: 0;
+  color: var(--t-muted);
+  line-height: 1.5;
+}
+.host-round-actions,
+.host-round-progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.host-round-actions {
+  margin-top: auto;
+  padding-top: 6px;
+}
+.host-round-actions .btn,
+.host-rounds-heading .btn {
+  width: auto;
+  max-width: 100%;
+}
+.host-board-link {
+  padding: 8px;
+  color: var(--primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+@media (max-width: 800px) {
+  .host-round-grid { grid-template-columns: 1fr; }
+}

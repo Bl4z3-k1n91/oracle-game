@@ -1,5 +1,6 @@
 import { json } from "./_gateway.js";
 import { roundAction } from "../events/ragtron/round-one.js";
+import { r3Action, r3Board } from "../events/ragtron/round-three.js";
 import { roundTwoAction } from "../events/ragtron/round-two.js";
 
 export default async function handler(req, res) {
@@ -7,9 +8,14 @@ export default async function handler(req, res) {
   res.setHeader("Cache-Control", "no-store");
   try {
     const body = req.body || {};
-    const round = body.round ?? "r1";
-    if (round !== "r1" && round !== "r2") return json(res, 400, { error: "Unknown RAGtron round." });
-    const result = round === "r2" ? await roundTwoAction(body) : roundAction(body);
+    const round = String(body.action || "").startsWith("r3") ? "r3" : body.round ?? "r1";
+    let result;
+    switch (round) {
+      case "r1": result = roundAction(body); break;
+      case "r2": result = await roundTwoAction(body); break;
+      case "r3": result = body.action === "r3Board" ? r3Board(body) : r3Action(body); break;
+      default: return json(res, 400, { error: "Unknown RAGtron round." });
+    }
     if (Buffer.isBuffer(result)) {
       res.setHeader("Content-Type", "application/zip");
       res.setHeader("Content-Disposition", `attachment; filename="ragtron-${round}.zip"`);

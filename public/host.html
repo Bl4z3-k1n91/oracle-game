@@ -11,28 +11,59 @@
     <section class="hero">
       <div class="hero-text"><span class="eyebrow">COMPETITION ADMINISTRATION</span><h1 id="room-pin" class="hero-title">Host dashboard</h1><p id="host-message" class="hero-sub">Load event definitions to create a room.</p></div>
       <div class="hero-actions">
-        <label>Event<select id="event-select"></select></label>
+        <label class="host-event-select">Event<select id="event-select"></select></label>
         <button id="new-room" class="btn btn--primary" type="button">Create room</button>
         <button id="start-room" class="btn btn--ghost" type="button" disabled>Start event</button>
         <button id="close-room" class="btn btn--ghost" type="button" disabled>Close room</button>
       </div>
     </section>
     <section class="grid">
-      <article class="card col-12"><div class="card-head"><div class="card-title-wrap"><span class="eyebrow">PARTICIPANTS</span><h2 class="card-title">Teams · <span id="player-count">0</span></h2></div></div><div id="players">No room created.</div></article>
-      <article class="card col-12"><div class="card-head"><div class="card-title-wrap"><span class="eyebrow">STAGE CONTROL</span><h2 class="card-title">Configured stages and unlocks</h2></div></div><div id="stage-controls">No room created.</div></article>
-      <article id="ragtron-controls" class="card col-12" hidden style="display:none">
-        <h2>Rebuild the Memory</h2>
-        <p id="ragtron-status" role="status"></p>
-        <a class="btn btn--ghost" href="/arena.py" download>Download ARENA CLI</a>
-        <a class="btn btn--ghost" id="ragtron-projector" target="_blank" rel="noopener">Open projector leaderboard</a>
-        <button class="btn btn--primary" id="ragtron-finish" type="button" disabled>Close Round 1 and publish scores</button>
-        <div id="ragtron-round-two" hidden>
-          <h2>Find the Sabotage</h2>
-          <p id="ragtron-r2-status" role="status"></p>
-          <a class="btn btn--ghost" id="ragtron-r2-projector" target="_blank" rel="noopener">Open Round 2 leaderboard</a>
-          <button class="btn btn--primary" id="ragtron-r2-finish" type="button" disabled>Close Round 2 and publish scores</button>
+      <section id="ragtron-rounds" class="col-12" aria-labelledby="rounds-title" hidden>
+        <div class="host-rounds-heading">
+          <h2 id="rounds-title">RAGtron rounds</h2>
+          <a class="btn btn--ghost" href="/arena.py" download>Download ARENA CLI</a>
         </div>
-      </article>
+        <div class="host-round-grid">
+          <article class="card host-round" data-round="r1">
+            <header><span class="eyebrow">Round 1</span><h3>Rebuild the Memory</h3></header>
+            <p id="ragtron-status" class="host-round-status" role="status">Loading round status…</p>
+            <div class="host-round-actions">
+              <button id="r1-start" class="btn btn--primary" type="button" disabled>Start Round 1</button>
+              <button id="ragtron-finish" class="btn btn--ghost" type="button" disabled>Close and publish</button>
+              <a id="ragtron-projector" class="host-board-link" target="_blank" rel="noopener">Leaderboard</a>
+            </div>
+          </article>
+          <article class="card host-round" data-round="r2">
+            <header><span class="eyebrow">Round 2</span><h3>Find the Sabotage</h3></header>
+            <p id="ragtron-r2-status" class="host-round-status" role="status">Loading round status…</p>
+            <div class="host-round-actions">
+              <button id="r2-unlock" class="btn btn--primary" type="button" disabled>Unlock Round 2</button>
+              <button id="ragtron-r2-finish" class="btn btn--ghost" type="button" disabled>Close and publish</button>
+              <a id="ragtron-r2-projector" class="host-board-link" target="_blank" rel="noopener">Leaderboard</a>
+            </div>
+          </article>
+          <article class="card host-round" data-round="r3">
+            <header><span class="eyebrow">Round 3</span><h3>Hallucination Court</h3></header>
+            <p id="r3-status" class="host-round-status" role="status">Loading round status…</p>
+            <div id="r3-team-progress" class="host-round-progress" hidden></div>
+            <div class="host-round-actions">
+              <button id="r3-start" class="btn btn--primary" type="button" disabled>Start Round 3</button>
+              <button id="r3-finish" class="btn btn--ghost" type="button" disabled>Finish Round 3</button>
+              <button id="r3-publish" class="btn btn--primary" type="button" disabled>Publish scores</button>
+              <a id="r3-projector" class="host-board-link" target="_blank" rel="noopener">Leaderboard</a>
+            </div>
+          </article>
+          <article class="card host-round" data-round="r4">
+            <header><span class="eyebrow">Round 4</span><h3>Red vs Blue</h3></header>
+            <p id="r4-status" class="host-round-status" role="status">Publish Round 3 to enable the unlock.</p>
+            <div class="host-round-actions">
+              <button id="r4-unlock" class="btn btn--primary" type="button" disabled>Unlock Round 4</button>
+            </div>
+          </article>
+        </div>
+      </section>
+      <article class="card col-12"><div class="card-head"><div class="card-title-wrap"><span class="eyebrow">PARTICIPANTS</span><h2 class="card-title">Teams · <span id="player-count">0</span></h2></div></div><div id="players">No room created.</div></article>
+      <article id="generic-stages" class="card col-12"><div class="card-head"><div class="card-title-wrap"><h2 class="card-title">Stage control</h2></div></div><div id="stage-controls">No room created.</div></article>
       <article class="card col-12"><div class="card-head"><div class="card-title-wrap"><span class="eyebrow">SCORES</span><h2 class="card-title">Event leaderboard</h2></div></div><div id="leaderboard">No scores recorded.</div></article>
       <article class="card col-12"><div class="card-head"><div class="card-title-wrap"><span class="eyebrow">AUDIT</span><h2 class="card-title">Room activity</h2></div></div><div id="activity-log">No activity recorded.</div></article>
     </section>

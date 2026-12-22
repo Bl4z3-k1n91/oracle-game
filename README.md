@@ -52,8 +52,8 @@ recall@5 for each team is published out of 15 points. Scores stay hidden while t
 
 ## RAGtron Round 2
 
-Create a new RAGtron room to expose **Find the Sabotage** in the stage controls. After the
-Round 1 scores are published, the host unlocks Round 2. Each signed-in team can download its
+After the Round 1 scores are published, click **Unlock Round 2** in the **Find the Sabotage**
+card on the host dashboard. Each signed-in team can download its
 own repeatable starter variant during the 45-minute window:
 
 ```text
@@ -77,7 +77,11 @@ team's starter earns up to 30 raw points based on the fraction of its misses rec
 distinct hint deducts three raw points. The board publishes the best graded submission per team,
 with hint deductions applied and the result scaled to 20 event points. Round 2 scores are visible
 after the round closes and accepted grading jobs finish. The host dashboard links to the Round 2
-projector and can close the round early.
+projector. To close the round early, click **Close and publish** in its card.
+
+After Round 2 publishes, use the **Hallucination Court** card to start, finish, and publish
+Round 3. Then **Unlock Round 4** becomes available in the **Red vs Blue** card. The Round 4
+card currently supports unlocking.
 
 For local development, create `.env` from `.env.example` and set stable signing/evaluation secrets
 when testing those flows. The SQLite database is created at `data/competition.sqlite` by default;
