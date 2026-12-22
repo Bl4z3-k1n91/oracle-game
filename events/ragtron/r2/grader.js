@@ -1,4 +1,5 @@
 import { execFile, execFileSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import { database, logActivity, transaction } from "../../../db/sqlite.js";
 import { scoreGraderResult } from "./scoring.js";
@@ -28,18 +29,44 @@ export function setR2GraderReadinessProbeForTests(probe) {
   readinessCache = null;
 }
 
-export function dockerArguments(archivePath, graderImage = configuredGraderImage()) {
-  return [
+export function dockerArguments(archivePath, graderImage = configuredGraderImage(), jobId = null, containerName = null) {
+  const args = [
     "run", "--rm", "--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
     "--user", "65534:65534", "--cpus", "1", "--memory", "768m", "--pids-limit", "64",
     "--tmpfs", "/tmp:rw,noexec,nosuid,size=64m,mode=1777", "--tmpfs", "/workspace:rw,noexec,nosuid,size=16m,uid=65534,gid=65534,mode=700",
-    "--mount", `type=bind,src=${archivePath},dst=/input/submission.zip,readonly`, graderImage,
   ];
+  if (containerName) args.push("--name", containerName);
+  args.push("--mount", `type=bind,src=${archivePath},dst=/input/submission.zip,readonly`, graderImage);
+  return args;
 }
 
-export function runDockerGrade(archivePath) {
+function containerNameForJob(jobId) {
+  const short = crypto.randomUUID().slice(0, 8);
+  return `ragtron-r2-${jobId}-${short}`;
+}
+
+function killContainer(containerName) {
+  try {
+    execFileSync("docker", ["rm", "-f", containerName], { timeout: 5_000, stdio: "ignore", windowsHide: true });
+  } catch {}
+}
+
+export function cleanupStaleR2Containers() {
+  try {
+    const output = execFileSync("docker", ["ps", "-a", "--filter", "name=ragtron-r2-", "--format", "{{.Names}}"], { timeout: 5_000, encoding: "utf8", windowsHide: true });
+    const names = output.trim().split(/\r?\n/).filter(Boolean);
+    for (const name of names) killContainer(name);
+    return names.length;
+  } catch {
+    return 0;
+  }
+}
+
+export function runDockerGrade(archivePath, jobId = null) {
+  const containerName = jobId ? containerNameForJob(jobId) : null;
   return new Promise((resolve, reject) => {
-    execFile("docker", dockerArguments(archivePath), { timeout: 45_000, maxBuffer: 64 * 1024, windowsHide: true }, (error, stdout, stderr) => {
+    execFile("docker", dockerArguments(archivePath, configuredGraderImage(), jobId, containerName), { timeout: 45_000, maxBuffer: 64 * 1024, windowsHide: true }, (error, stdout, stderr) => {
+      if (containerName) killContainer(containerName);
       const finalLine = stdout.trim().split(/\r?\n/).filter(Boolean).at(-1);
       try {
         const result = JSON.parse(finalLine || "{}");
@@ -101,7 +128,7 @@ export async function processNextR2Job(grade = runDockerGrade) {
   const job = claimNextR2Job();
   if (!job) return null;
   try {
-    const result = await grade(job.archive_path);
+    const result = await grade(job.archive_path, job.id);
     const hints = database.prepare("SELECT COUNT(*) AS count FROM ragtron_r2_hints WHERE room_pin=(SELECT room_pin FROM ragtron_r2_artifacts WHERE id=?) AND player_name=(SELECT player_name FROM ragtron_r2_artifacts WHERE id=?)").get(job.id, job.id).count;
     const scored = scoreGraderResult(result, hints);
     if (!completeR2Job(job, "graded", scored)) return { id: job.id, status: "lease-lost" };
@@ -118,6 +145,7 @@ export async function processNextR2Job(grade = runDockerGrade) {
   }
 }
 export function startR2Worker() {
+  cleanupStaleR2Containers();
   let running = false;
   const tick = async () => {
     if (running) return; running = true;
