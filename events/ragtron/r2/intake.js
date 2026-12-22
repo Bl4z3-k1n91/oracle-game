@@ -1,8 +1,13 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { database, logActivity, transaction } from "../../../db/sqlite.js";
 import { fail } from "../../../core/rooms/access.js";
 import { storeArchive } from "./artifacts.js";
+const projectRoot = path.resolve(fileURLToPath(new URL("../../..", import.meta.url)));
+const stagingRoot = path.resolve(process.env.RAGTRON_R2_STAGING_DIR || path.join(projectRoot, "temp", "artifacts", "staging"));
 
 function canonicalJson(value) {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
@@ -31,6 +36,20 @@ function verifyManifest(manifest, room, player) {
   }
 }
 
+function stagingPath(submissionId) {
+  const dir = path.join(stagingRoot, submissionId);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  return dir;
+}
+
+function stageArchiveForDocker(submissionId, privatePath) {
+  const stagingDir = stagingPath(submissionId);
+  const stagingFile = path.join(stagingDir, "submission.zip");
+  fs.copyFileSync(privatePath, stagingFile);
+  fs.chmodSync(stagingFile, 0o600);
+  return stagingFile;
+}
+
 export function queueR2Archive({ room, player, submissionId, kind, archive }) {
   if (!['check', 'final'].includes(kind)) fail(400, "Round 2 upload kind must be check or final.");
   const stored = storeArchive(submissionId, archive);
@@ -45,11 +64,12 @@ export function queueR2Archive({ room, player, submissionId, kind, archive }) {
       }
       verifyManifest(stored.manifest, room, player);
       const now = Date.now();
+      const dockerStagingPath = stageArchiveForDocker(submissionId, stored.path);
       database.prepare(`
         INSERT INTO ragtron_r2_artifacts (id, room_pin, player_name, kind, archive_path, archive_sha256, archive_bytes,
           manifest_sha256, status, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)
-      `).run(submissionId, room, player, kind, stored.path, stored.sha256, stored.bytes,
+      `).run(submissionId, room, player, kind, dockerStagingPath, stored.sha256, stored.bytes,
         createHash("sha256").update(canonicalJson(stored.manifest)).digest("hex"), now, now);
       logActivity(room, player, kind === "check" ? "r2_check_queued" : "r2_final_queued", { submissionId });
       return { id: submissionId, status: "queued", idempotent: false };

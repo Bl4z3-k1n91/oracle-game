@@ -1,4 +1,5 @@
 import { execFile, execFileSync } from "node:child_process";
+import fs from "node:fs";
 import { database, logActivity, transaction } from "../../../db/sqlite.js";
 import { scoreGraderResult } from "./scoring.js";
 
@@ -82,6 +83,12 @@ function blockQueuedR2Job(now = Date.now()) {
 
 export function completeR2Job(job, status, result, now = Date.now(), failureClassification = null) {
   const update = database.prepare("UPDATE ragtron_r2_artifacts SET status = ?, result = ?, lease_token = NULL, lease_expires_at = NULL, failure_classification = ?, updated_at = ? WHERE id = ? AND status = 'grading' AND lease_token = ?").run(status, JSON.stringify(result), failureClassification, now, job.id, job.leaseToken);
+  if (update.changes === 1 && status === 'graded') {
+    try {
+      const stagingDir = job.archive_path.replace('/submission.zip', '');
+      fs.rmSync(stagingDir, { recursive: true, force: true });
+    } catch {}
+  }
   return update.changes === 1;
 }
 
