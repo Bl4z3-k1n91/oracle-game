@@ -120,6 +120,41 @@ database.exec(`
     PRIMARY KEY (room_pin, stage_id)
   );
   CREATE INDEX IF NOT EXISTS competition_submissions_room_stage_idx ON competition_submissions(room_pin, event_id, stage_id, submitted_at);
+  CREATE TABLE IF NOT EXISTS ragtron_r2_artifacts (
+    id TEXT PRIMARY KEY,
+    room_pin TEXT NOT NULL REFERENCES game_rooms(pin) ON DELETE CASCADE,
+    player_name TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('check', 'final')),
+    archive_path TEXT NOT NULL,
+    archive_sha256 TEXT NOT NULL,
+    archive_bytes INTEGER NOT NULL,
+    manifest_sha256 TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('queued', 'grading', 'graded', 'failed', 'blocked', 'retryable')),
+    result TEXT NOT NULL DEFAULT '{}',
+    lease_token TEXT,
+    lease_expires_at INTEGER,
+    attempt_count INTEGER NOT NULL DEFAULT 0,
+    failure_classification TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    FOREIGN KEY (room_pin, player_name) REFERENCES game_players(room_pin, name) ON DELETE CASCADE
+  );
+  CREATE INDEX IF NOT EXISTS ragtron_r2_artifacts_queue_idx ON ragtron_r2_artifacts(status, created_at);
+  CREATE TABLE IF NOT EXISTS ragtron_r2_rounds (
+    room_pin TEXT PRIMARY KEY REFERENCES game_rooms(pin) ON DELETE CASCADE,
+    started_at INTEGER NOT NULL,
+    closed_at INTEGER,
+    published_at INTEGER
+  );
+  CREATE TABLE IF NOT EXISTS ragtron_r2_hints (
+    room_pin TEXT NOT NULL REFERENCES game_rooms(pin) ON DELETE CASCADE,
+    player_name TEXT NOT NULL,
+    bug_id TEXT NOT NULL,
+    request_id TEXT NOT NULL UNIQUE,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (room_pin, player_name, bug_id),
+    FOREIGN KEY (room_pin, player_name) REFERENCES game_players(room_pin, name) ON DELETE CASCADE
+  );
   CREATE TABLE IF NOT EXISTS ragtron_r3_rounds (
     room_pin TEXT PRIMARY KEY REFERENCES game_rooms(pin) ON DELETE CASCADE,
     started_at INTEGER NOT NULL,
@@ -162,6 +197,43 @@ if (!roomColumns.includes("event_definition")) {
 }
 if (!roomColumns.includes("dataset_version")) {
   try { database.exec("ALTER TABLE game_rooms ADD COLUMN dataset_version TEXT"); } catch (error) { if (!String(error.message).includes("duplicate column name")) throw error; }
+}
+
+const r2ArtifactColumns = database.prepare("PRAGMA table_info(ragtron_r2_artifacts)").all().map(column => column.name);
+for (const [name, definition] of [["lease_token", "TEXT"], ["lease_expires_at", "INTEGER"], ["attempt_count", "INTEGER NOT NULL DEFAULT 0"], ["failure_classification", "TEXT"]]) {
+  if (!r2ArtifactColumns.includes(name)) database.exec(`ALTER TABLE ragtron_r2_artifacts ADD COLUMN ${name} ${definition}`);
+}
+
+const r2ArtifactDefinition = database.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'ragtron_r2_artifacts'").get()?.sql || "";
+if (!/['"]blocked['"]/i.test(r2ArtifactDefinition)) {
+  database.exec(`
+    PRAGMA foreign_keys = OFF;
+    CREATE TABLE ragtron_r2_artifacts_migration (
+      id TEXT PRIMARY KEY,
+      room_pin TEXT NOT NULL REFERENCES game_rooms(pin) ON DELETE CASCADE,
+      player_name TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('check', 'final')),
+      archive_path TEXT NOT NULL,
+      archive_sha256 TEXT NOT NULL,
+      archive_bytes INTEGER NOT NULL,
+      manifest_sha256 TEXT NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('queued', 'grading', 'graded', 'failed', 'blocked', 'retryable')),
+      result TEXT NOT NULL DEFAULT '{}',
+      lease_token TEXT,
+      lease_expires_at INTEGER,
+      attempt_count INTEGER NOT NULL DEFAULT 0,
+      failure_classification TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      FOREIGN KEY (room_pin, player_name) REFERENCES game_players(room_pin, name) ON DELETE CASCADE
+    );
+    INSERT INTO ragtron_r2_artifacts_migration (id, room_pin, player_name, kind, archive_path, archive_sha256, archive_bytes, manifest_sha256, status, result, lease_token, lease_expires_at, attempt_count, failure_classification, created_at, updated_at)
+      SELECT id, room_pin, player_name, kind, archive_path, archive_sha256, archive_bytes, manifest_sha256, status, result, lease_token, lease_expires_at, attempt_count, failure_classification, created_at, updated_at FROM ragtron_r2_artifacts;
+    DROP TABLE ragtron_r2_artifacts;
+    ALTER TABLE ragtron_r2_artifacts_migration RENAME TO ragtron_r2_artifacts;
+    CREATE INDEX IF NOT EXISTS ragtron_r2_artifacts_queue_idx ON ragtron_r2_artifacts(status, created_at);
+    PRAGMA foreign_keys = ON;
+  `);
 }
 
 const scoreDefinition = database.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'game_scores'").get()?.sql || "";

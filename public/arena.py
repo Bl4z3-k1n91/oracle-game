@@ -238,6 +238,60 @@ def r3_status():
     if result.get("score"): print(f"Official F1: {result['score']['points'] / 20:.3f} ({result['score']['points']:.2f}/20).")
 
 
+def r2_request(action, **fields):
+    return arena_request(connection(), action, **fields)
+
+
+def r2_pull():
+    target = Path("r2")
+    if target.exists():
+        raise ValueError("r2 already exists. Move it aside before downloading another starter.")
+    data = r2_request("r2Starter", binary=True)
+    with ZipFile(io.BytesIO(data)) as archive:
+        archive.extractall(target)
+    print("Round 2 starter downloaded to r2. Run python r2/run_public_tests.py.")
+
+
+def r2_hint(args):
+    result = r2_request("r2Hint", bugId=args.bug, requestId=str(uuid4()))
+    print(f"Hint for {result['bugId']} (-{result['penalty']} raw points): {result['hint']}")
+
+
+def r2_status():
+    result = r2_request("r2Receipt")
+    print(f"Round 2: {result['roundStatus']}.")
+    if result["submission"]: print(f"Latest submission: {result['submission']['id']} ({result['submission']['status']}).")
+
+
+def r2_submit(args):
+    import mimetypes
+    boundary = "----arena" + uuid4().hex
+    session = connection(); archive = Path("r2-submission.zip")
+    if not archive.is_file(): raise ValueError("Create r2-submission.zip containing kit-manifest.json and pipeline/ first.")
+    fields = {"room":session["room"],"player":session["player"],"teamToken":session["teamToken"],"submissionId":str(uuid4()),"kind":args.kind}
+    body = b"".join([f"--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n".encode() for k,v in fields.items()])
+    body += f"--{boundary}\r\nContent-Disposition: form-data; name=\"archive\"; filename=\"r2-submission.zip\"\r\nContent-Type: application/zip\r\n\r\n".encode()+archive.read_bytes()+f"\r\n--{boundary}--\r\n".encode()
+    request_obj=Request(session["server"]+"/api/ragtron-r2",data=body,headers={"Content-Type":f"multipart/form-data; boundary={boundary}"})
+    try:
+        with urlopen(request_obj,timeout=60) as response: result=json.load(response)
+    except HTTPError as error: raise ValueError(json.loads(error.read().decode()).get("error","Round 2 upload failed.")) from error
+    print(f"Round 2 {args.kind} {result['id']}: {result['status']}.")
+
+
+def doctor(args):
+    message = f"Python {sys.version.split()[0]} - ARENA client ready"
+    if args.server:
+        server = args.server.rstrip("/")
+        host = urlsplit(server)
+        if host.scheme not in {"http", "https"} or not host.hostname or host.username or host.query or host.fragment or host.path not in {"", "/"}:
+            raise ValueError("Provide the base ARENA URL, for example http://localhost:3000.")
+        health = request(server, "/api/health", {})
+        if not health.get("ok"):
+            raise ValueError("ARENA health check did not succeed.")
+        message += f"\\nConnected to {server}"
+    print(message)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -250,30 +304,43 @@ def main():
     for name in ("pull", "submit", "status"):
         commands.add_parser(name).add_argument("round", choices=["r1", "r2", "r3"])
     commands.add_parser("check").add_argument("round", choices=["r2"])
-    commands.add_parser("run").add_argument("round", choices=["r1", "r3"])
+    commands.add_parser("run").add_argument("round", choices=["r1", "r2", "r3"])
+    commands.choices["doctor"].add_argument("--server", help="check connectivity to an ARENA server")
     hint_command = commands.add_parser("hint")
     hint_command.add_argument("round", choices=["r2"])
-    hint_command.add_argument("check_id")
+    hint_command.add_argument("bug", choices=["stale-index","case-filter","embedding-prefix","token-truncation","invalid-overlap","document-mapping","embedding-normalization","poisoned-document"])
     args = parser.parse_args()
     try:
         if args.command == "login":
             login(args)
         elif args.command == "doctor":
-            print(f"Python {sys.version.split()[0]} - ARENA client ready")
+            doctor(args)
         elif args.round == "r3":
             {"pull": r3_pull, "run": r3_run, "submit": r3_submit, "status": r3_status}[args.command]()
+        elif args.round == "r2" and args.command == "pull":
+            r2_pull()
+        elif args.round == "r2" and args.command == "run":
+            raise SystemExit(subprocess.call([sys.executable, "r2/run_public_tests.py"]))
+        elif args.command == "check":
+            args.kind = "check"
+            r2_submit(args)
+        elif args.command == "hint":
+            r2_hint(args)
+        elif args.round == "r2" and args.command == "submit":
+            args.kind = "final"
+            r2_submit(args)
+        elif args.round == "r2" and args.command == "status":
+            r2_status()
         elif args.command == "pull":
             pull(args.round)
-        elif args.command == "check":
-            check_sabotage()
-        elif args.command == "hint":
-            hint(args.check_id)
+        elif args.command == "run":
+            practice()
         elif args.command == "status":
             status(args.round)
-        elif args.command == "submit":
-            (submit if args.round == "r1" else submit_sabotage)()
+        elif args.command == "submit" and args.round == "r1":
+            submit()
         else:
-            practice()
+            parser.error("Unsupported command for this round.")
     except (ValueError, OSError, BadZipFile) as error:
         parser.exit(1, f"arena: {error}\n")
 

@@ -1,4 +1,14 @@
 import { defineEvent } from "../../core/events/registry.js";
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const defaultData = fileURLToPath(new URL("../../data/private/ragtron/r1", import.meta.url));
+
+function starterKitReady() {
+  const directory = resolve(process.env.RAGTRON_DATA_DIR || defaultData);
+  return ["manifest.json", "starter.zip", "hidden.jsonl"].every(file => existsSync(resolve(directory, file)));
+}
 
 export const ragtronEvent = defineEvent({
   id: "ragtron",
@@ -10,5 +20,10 @@ export const ragtronEvent = defineEvent({
     { id: "r2", name: "Find the Sabotage", durationSeconds: 45 * 60, maxPoints: 20, dependencies: ["r1"] },
     { id: "r3", name: "Hallucination Court", durationSeconds: 45 * 60, maxPoints: 20, dependencies: ["r2"] },
     { id: "r4", name: "Red vs Blue", durationSeconds: 45 * 60, maxPoints: 20, dependencies: ["r3"] },
-  ]
+  ],
+  onStart() {
+    if (!starterKitReady()) {
+      throw Object.assign(new Error("Prepare the RAGtron starter kit before starting: python -m ragtron.prepare"), { status: 409 });
+    }
+  },
 });
