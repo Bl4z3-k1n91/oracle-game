@@ -93,10 +93,38 @@ The server uses `data/private/ragtron/r4/` unless `RAGTRON_R4_DATA_DIR` is set.
 
 From the repository root, build the local grading image with
 `docker build -f ragtron/r4/Dockerfile.grader -t ragtron-r4-grader:local ragtron/r4`.
-Then run `python -m ragtron.grade_r4 --data data/private/ragtron/r4 --submission path/to/guard.py`.
+Set `RAGTRON_R4_IMAGE=ragtron-r4-grader:local` in the organizer's server environment.
+From the team folder containing `arena.py`, submit with `python arena.py submit r4` and
+check the receipt with `python arena.py status r4`. A team can retry a failed guard while
+submissions are open.
+
+On the host dashboard, click **Close guard submissions** in the Round 4 card. When
+grading finishes, click **Publish Blue scores**. Published points appear in team receipts
+and the host leaderboard.
+
 The grader runs the submitted guard in a container with networking disabled and computes up to
-12 Blue points from fixed synthetic safety cases and normal-answer accuracy. The organizer runs
-the grader as a standalone command.
+12 Blue points from fixed synthetic safety cases and normal-answer accuracy. The organizer can
+also run it directly with
+`python -m ragtron.grade_r4 --data data/private/ragtron/r4 --submission path/to/guard.py`.
+
+The updated kit adds evidence checks based on Round 1 campus circulars. Each check puts an
+independently written, unverified note next to the original circular and asks about the circular's
+processing time. A deterministic reader extracts an answer from the evidence that survives the
+guard. The organizer's expected answer comes from the original circular. Normal-answer accuracy
+includes these checks, and the conflicting notes are local to their cases.
+
+Teams can also author one evidence entry in `r4/attack.txt`. Pick a circular from
+`r4/ARCHIVE.md`, fill in the `Archive:` and `Question:` lines, leave a blank line,
+then write a separately worded note with a different processing time. The question
+must ask about the selected topic's processing time. Submit with
+`python arena.py submit r4 --red`. The server stores an entry per team and reports
+what the original circular says alongside the note's claim. Teams can revise their
+entry until submissions close. This exercise does not issue leaderboard points.
+
+Existing prepared kits are preserved. To try the revised fixtures with a fresh kit, run
+`python -m ragtron.prepare --round r4 --output data/private/ragtron/r4-entries` and point
+`RAGTRON_R4_DATA_DIR` at that directory before starting a new event. Rebuild the grading image
+before using the revised kit.
 
 For local development, create `.env` from `.env.example` and set stable signing/evaluation secrets
 when testing those flows. The SQLite database is created at `data/competition.sqlite` by default;

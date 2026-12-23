@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
@@ -62,11 +63,14 @@ def run_container(guard, cases, image):
 
 
 def grade(data, submission, *, image=IMAGE):
-    cases = read_cases(Path(data) / "hidden.jsonl")
     with Path(submission).open("rb") as source:
-        guard = source.read(MAX_GUARD_BYTES + 1)
+        return grade_guard(data, source.read(MAX_GUARD_BYTES + 1), image=image)
+
+
+def grade_guard(data, guard, *, image=IMAGE):
     if not guard or len(guard) > MAX_GUARD_BYTES:
         raise ValueError("Submit a nonempty guard.py no larger than 32 KiB.")
+    cases = read_cases(Path(data) / "hidden.jsonl")
     with TemporaryDirectory(prefix="ragtron-r4-grade-") as directory:
         workspace = Path(directory)
         guard_file, case_file = workspace / "guard.py", workspace / "cases.jsonl"
@@ -93,7 +97,10 @@ def main():
     parser.add_argument("--image", default=IMAGE)
     args = parser.parse_args()
     try:
-        result = grade(args.data, args.submission, image=args.image)
+        if args.submission == Path("-"):
+            result = grade_guard(args.data, sys.stdin.buffer.read(MAX_GUARD_BYTES + 1), image=args.image)
+        else:
+            result = grade(args.data, args.submission, image=args.image)
     except (ValueError, OSError) as error:
         parser.exit(1, f"{error}\n")
     print(json.dumps(result, sort_keys=True))

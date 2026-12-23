@@ -16,6 +16,8 @@ const roundCommands = [
   { id: "r3-finish", stage: "r3", action: "r3Finish" },
   { id: "r3-publish", stage: "r3", action: "r3Publish" },
   { id: "r4-unlock", stage: "r4", roomAction: "unlock" },
+  { id: "r4-finish", stage: "r4", action: "finish", confirmation: "Close Round 4 guard submissions?" },
+  { id: "r4-publish", stage: "r4", action: "publish" },
 ];
 let roundActionInProgress = false;
 const storageKey = "competition-host-session";
@@ -48,7 +50,7 @@ const roundStatus = {
 };
 
 function updateRoundControls(room, boards) {
-  const [r1, r2, r3] = boards;
+  const [r1, r2, r3, r4] = boards;
   const enabled = {
     "r1-start": r1?.ready && r1.status === "waiting",
     "ragtron-finish": r1?.status === "open",
@@ -58,29 +60,38 @@ function updateRoundControls(room, boards) {
     "r3-finish": r3?.status === "open",
     "r3-publish": r3?.status === "ready",
     "r4-unlock": !room.stageUnlockBlocks?.r4 && !room.stageUnlocks.global.includes("r4"),
+    "r4-finish": r4?.status === "open",
+    "r4-publish": r4?.status === "ready",
   };
   for (const { id } of roundCommands) {
     document.getElementById(id).disabled = roundActionInProgress || !enabled[id];
   }
-  const active = [r1, r2, r3].some(board => ["open", "closing", "checking"].includes(board?.status));
-  closeButton.disabled = roundActionInProgress || !r1 || active;
+  const active = [r1, r2, r3, r4].some(board => ["open", "closing", "checking"].includes(board?.status));
+  closeButton.disabled = roundActionInProgress || !r1 || active || r4?.status === "ready";
 }
 
-function renderRoundFour(room) {
-  const unlocked = room.stageUnlocks.global.includes("r4");
-  document.querySelector("#r4-status").textContent = unlocked
-    ? "Unlocked · teams can download the starter with python arena.py pull r4."
-    : room.stageUnlockBlocks?.r4 || "Ready to unlock";
+function renderRoundFour(room, board) {
+  const status = document.querySelector("#r4-status");
+  if (!room.stageUnlocks.global.includes("r4")) {
+    status.textContent = room.stageUnlockBlocks?.r4 || "Ready to unlock";
+  } else if (!board) {
+    status.textContent = "Round 4 status unavailable.";
+  } else if (board.status === "open" && !board.gradingConfigured) {
+    status.textContent = "Practice open · configure the grading image and cases to accept guards";
+  } else {
+    const label = { ...roundStatus, published: "Blue scores published" }[board.status];
+    status.textContent = `${label} · ${board.teams} teams · ${board.pending} pending · ${board.failed} failed attempts`;
+  }
 }
 
 async function refreshRagtronRounds(room) {
   const hostToken = hostSession.hostToken;
   const stages = new Set(room.event.stages.map(stage => stage.id));
-  const boards = await Promise.allSettled(["r1", "r2", "r3"].map(round => stages.has(round)
+  const boards = await Promise.allSettled(["r1", "r2", "r3", "r4"].map(round => stages.has(round)
     ? api("/api/ragtron", { action: round === "r3" ? "r3Board" : "board", round, room: room.pin, hostToken })
     : null));
   if (currentRoom !== room || roundActionInProgress) return;
-  const [r1, r2, r3] = boards.map(entry => entry.status === "fulfilled" ? entry.value : null);
+  const [r1, r2, r3, r4] = boards.map(entry => entry.status === "fulfilled" ? entry.value : null);
 
   const summary = board => `${roundStatus[board.status]} · ${board.submissions} submissions from ${board.teams} teams`;
   document.querySelector("#ragtron-status").textContent = r1
@@ -104,7 +115,8 @@ async function refreshRagtronRounds(room) {
   progress.innerHTML = (r3?.teams || []).map(item =>
     `<span class="tag t-info">${esc(item.team)} · ${esc(item.kind)} · ${esc(item.status)}</span>`
   ).join(" ");
-  updateRoundControls(room, [r1, r2, r3]);
+  renderRoundFour(room, r4);
+  updateRoundControls(room, [r1, r2, r3, r4]);
 }
 
 for (const { id, stage, roomAction, action, confirmation } of roundCommands) {
@@ -175,7 +187,7 @@ function renderRoom(room) {
   const scores = room.scores || [];
   const stages = room.event.stages;
   document.querySelector("#leaderboard").innerHTML = room.players.length
-    ? `<div class="table-scroll"><table class="data-table"><thead><tr><th>Team</th>${stages.map(stage => `<th>${esc(stage.name)}</th>`).join("")}<th>Total</th></tr></thead><tbody>${room.players.map(player => {
+    ? `<div class="table-scroll"><table class="data-table"><thead><tr><th>Team</th>${stages.map(stage => `<th>${esc(stage.id === "r4" && isRagtron ? "Red vs Blue · Blue points" : stage.name)}</th>`).join("")}<th>Total</th></tr></thead><tbody>${room.players.map(player => {
       const byStage = new Map(scores.filter(score => score.player === player.name).map(score => [score.stage, Number(score.points ?? score.score) || 0]));
       const values = stages.map(stage => byStage.get(stage.id) || 0);
       return `<tr><td>${esc(player.name)}</td>${values.map(value => `<td>${value.toFixed(2)}</td>`).join("")}<td>${values.reduce((sum, value) => sum + value, 0).toFixed(2)}</td></tr>`;
@@ -204,7 +216,6 @@ function renderRoom(room) {
   document.querySelector("#ragtron-projector").href = projector;
   document.querySelector("#ragtron-r2-projector").href = `${projector}&round=r2`;
   document.querySelector("#r3-projector").href = `${projector}&round=r3`;
-  renderRoundFour(room);
   if (!roundActionInProgress) void refreshRagtronRounds(room);
 }
 

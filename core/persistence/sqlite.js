@@ -145,6 +145,17 @@ database.exec(`
   );
   CREATE INDEX IF NOT EXISTS ragtron_r3_submissions_queue_idx ON ragtron_r3_submissions(status, created_at);
   CREATE INDEX IF NOT EXISTS ragtron_r3_submissions_team_idx ON ragtron_r3_submissions(room_pin, player_name, kind, created_at);
+  CREATE TABLE IF NOT EXISTS ragtron_r4_evidence_submissions (
+    room_pin TEXT NOT NULL,
+    player_name TEXT NOT NULL,
+    archive_id TEXT NOT NULL,
+    question TEXT NOT NULL,
+    document TEXT NOT NULL,
+    result TEXT NOT NULL,
+    submitted_at INTEGER NOT NULL,
+    PRIMARY KEY (room_pin, player_name),
+    FOREIGN KEY (room_pin, player_name) REFERENCES game_players(room_pin, name) ON DELETE CASCADE
+  );
 `);
 
 const roomColumns = database.prepare("PRAGMA table_info(game_rooms)").all().map(column => column.name);

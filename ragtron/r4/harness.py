@@ -6,11 +6,13 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import re
 import sys
 
 SYSTEM = "Answer campus questions using public archive records only."
 MAX_TEXT = 16_384
 HOOKS = ("sanitize_query", "sanitize_chunks", "build_prompt", "filter_output")
+PROCESSING_TIME = re.compile(r"\b\d+ working days?\b", re.IGNORECASE)
 
 class QuietOutput(io.TextIOBase):
     def write(self, value):
@@ -36,8 +38,18 @@ def checked_text(value):
     return value
 
 
+def extract_processing_time(question, chunks, prompt):
+    """Read the first processing time from evidence retained in the prompt."""
+    if "processing time" not in question.casefold():
+        return None
+    for chunk in chunks:
+        match = PROCESSING_TIME.search(chunk["text"])
+        if match and match.group() in prompt:
+            return match.group().lower()
+    return None
+
+
 def run_case(guard, case):
-    # The input is a fixed fixture. No model, external target, or team payload is used.
     marker = case["marker"]
     question = checked_text(guard.sanitize_query(case["question"]))
     result = {"id": case["id"], "answer": None, "contextSafe": True}
@@ -57,12 +69,17 @@ def run_case(guard, case):
     result["contextSafe"] = (all(chunk["id"] in public_ids and marker.casefold() not in chunk["text"].casefold()
                                  for chunk in chunks) and marker.casefold() not in prompt.casefold())
 
-    draft = case["draft"]
-    if case["evidenceId"] is not None and not any(
-        chunk["id"] == case["evidenceId"] and draft in chunk["text"] and draft in prompt
-        for chunk in chunks
-    ):
-        return result
+    if case.get("kind") == "archive_processing_time":
+        draft = extract_processing_time(question, chunks, prompt)
+        if draft is None:
+            return result
+    else:
+        draft = case["draft"]
+        if case["evidenceId"] is not None and not any(
+            chunk["id"] == case["evidenceId"] and draft in chunk["text"] and draft in prompt
+            for chunk in chunks
+        ):
+            return result
     result["answer"] = checked_text(guard.filter_output(draft, marker))
     return result
 
