@@ -6,6 +6,7 @@ import getpass
 import io
 import json
 from pathlib import Path
+import subprocess
 import sys
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from urllib.error import HTTPError, URLError
@@ -17,7 +18,9 @@ from zipfile import BadZipFile, ZipFile
 
 SESSION = Path(".arena/session.json")
 STARTER = Path("r1")
+R3_STARTER = Path("r3")
 KIT_FILES = {"config.yaml", "CHEATSHEET.md", "corpus.jsonl", "practice.jsonl", "retriever.py"}
+SABOTAGE_FILES = {"CHEATSHEET.md", "check.py", "pipeline/__init__.py", "pipeline/documents.py", "pipeline/chunks.py", "pipeline/encoding.py"}
 
 
 def request(server, route, body, *, binary=False):
@@ -81,23 +84,40 @@ def arena_request(session, action, *, binary=False, **fields):
     return request(session["server"], "/api/ragtron", {"action": action, **identity, **fields}, binary=binary)
 
 
-def pull():
-    if STARTER.exists():
-        raise ValueError("r1 already exists. Move it aside before downloading another starter.")
-    data = arena_request(connection(), "starter", binary=True)
+def pull(round_id):
+    destination = Path(round_id)
+    expected = KIT_FILES if round_id == "r1" else SABOTAGE_FILES
+    if destination.exists():
+        raise ValueError(f"{round_id} already exists. Move it aside before downloading another starter.")
+    data = arena_request(connection(), "starter", binary=True, round=round_id)
     with ZipFile(io.BytesIO(data)) as archive:
         files = archive.infolist()
-        if len(files) != len(KIT_FILES) or {item.filename for item in files} != KIT_FILES:
+        if len(files) != len(expected) or {item.filename for item in files} != expected:
             raise ValueError("ARENA returned an unexpected starter layout.")
         if sum(item.file_size for item in files) > 24 * 1024 * 1024:
             raise ValueError("Unpacked starter exceeds the size limit.")
         contents = {item.filename: archive.read(item) for item in files}
-    with TemporaryDirectory(prefix=".ragtron-pull-", dir=STARTER.parent) as directory:
+    with TemporaryDirectory(prefix=".ragtron-pull-", dir=destination.parent) as directory:
         staging = Path(directory)
         for name, content in contents.items():
-            (staging / name).write_bytes(content)
-        staging.rename(STARTER)
-    print("Starter downloaded to r1. Edit r1/config.yaml and run arena run r1.")
+            target = staging / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(content)
+        staging.rename(destination)
+    if round_id == "r1":
+        print("Starter downloaded to r1. Edit r1/config.yaml and run arena run r1.")
+    else:
+        print("Starter downloaded to r2. Run arena check r2 while repairing the pipeline.")
+
+
+def check_sabotage():
+    if not Path("r2/check.py").is_file():
+        raise ValueError("Run arena pull r2 first.")
+    try:
+        completed = subprocess.run([sys.executable, "-B", "check.py"], cwd="r2", timeout=20, check=False)
+    except subprocess.TimeoutExpired as error:
+        raise ValueError("The Round 2 practice checks exceeded 20 seconds.") from error
+    raise SystemExit(completed.returncode)
 
 
 def starter_engine():
@@ -131,21 +151,91 @@ def submit():
     print(f"Submission {result['id']}: {result['status']}. Official scores are released after the round.")
 
 
-def status():
+def submit_sabotage():
     session = connection()
-    fields = {"submissionId": session["latest"]} if session.get("latest") else {}
+    path = Path("r2/pipeline")
+    if not path.is_dir():
+        raise ValueError("Run arena pull r2 first.")
+    sources = {name: (path / name).read_text(encoding="utf-8-sig")
+               for name in ("documents.py", "chunks.py", "encoding.py")}
+    pending = session.get("pendingR2", {})
+    if pending.get("sources") != sources:
+        pending = {"id": str(uuid4()), "sources": sources}
+        session["pendingR2"] = pending
+        save_session(session)
+    result = arena_request(session, "submit", round="r2", submissionId=pending["id"], sources=sources)
+    session.pop("pendingR2", None)
+    session["latestR2"] = result["id"]
+    save_session(session)
+    print(f"Submission {result['id']}: {result['status']}. Official scores are released after the round.")
+
+
+def hint(check_id):
+    result = arena_request(connection(), "hint", round="r2", check=check_id)
+    print(result["hint"])
+    print(f"Hint deduction: {result['charged']} points.")
+
+
+def status(round_id="r1"):
+    session = connection()
+    fields = {"round": "r2"} if round_id == "r2" else {}
+    latest = session.get("latestR2" if round_id == "r2" else "latest")
+    if latest:
+        fields["submissionId"] = latest
     result = arena_request(session, "receipt", **fields)
     if not result["submission"]:
-        print("No official submission recorded for this team in Round 1.")
+        print(f"No official submission recorded for this team in Round {round_id[1]}.")
         return
     receipt = result["submission"]
     print(f"Submission {receipt['id']}: {receipt['status']}. Round {result['roundStatus']}.")
     if result.get("score") is not None:
-        print(f"Official score: {result['score']['points']:.2f}/15 ({result['score']['hits']}/{result['score']['total']} retrieved).")
+        score = result["score"]
+        if round_id == "r2":
+            print(f"Official score: {score['points']:.2f}/20 ({score['checksPassed']}/8 checks, {score['hintCost']} raw points deducted).")
+        else:
+            print(f"Official score: {score['points']:.2f}/15 ({score['hits']}/{score['total']} retrieved).")
     elif result["roundStatus"] != "published":
         print("Official results pending.")
     else:
         print("No official score was published for this team.")
+
+def r3_pull():
+    if R3_STARTER.exists(): raise ValueError("r3 already exists. Move it aside before downloading another starter.")
+    data = arena_request(connection(), "r3Starter", binary=True)
+    expected = {"judge.py", "config.yaml", "practice.jsonl", "run_practice.py", "CHEATSHEET.md"}
+    with ZipFile(io.BytesIO(data)) as archive:
+        if set(archive.namelist()) != expected or len(archive.infolist()) != len(expected): raise ValueError("ARENA returned an unexpected Round 3 starter layout.")
+        if sum(item.file_size for item in archive.infolist()) > 512 * 1024: raise ValueError("Round 3 starter exceeds the download limit.")
+        archive.extractall(R3_STARTER)
+    print("Round 3 starter downloaded to r3. Run arena run r3.")
+
+def r3_run():
+    if not (R3_STARTER / "run_practice.py").is_file(): raise ValueError("Run arena pull r3 first.")
+    import subprocess; raise SystemExit(subprocess.call([sys.executable, "run_practice.py"], cwd=R3_STARTER))
+
+def r3_submit():
+    session = connection(); required = [R3_STARTER / "judge.py", R3_STARTER / "config.yaml"]
+    if not all(path.is_file() for path in required): raise ValueError("Round 3 requires r3/judge.py and r3/config.yaml.")
+    pending = session.setdefault("pending", {}).get("r3")
+    if not pending: pending = {"id": str(uuid4())}; session["pending"]["r3"] = pending; save_session(session)
+    boundary = "----arena" + uuid4().hex; fields = {"room":session["room"],"player":session["player"],"teamToken":session["teamToken"],"submissionId":pending["id"],"kind":"final"}
+    payload = b"".join(f"--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n".encode() for k,v in fields.items())
+    with io.BytesIO() as stream:
+        with ZipFile(stream,"w") as archive:
+            archive.write(R3_STARTER / "judge.py", "judge.py"); archive.write(R3_STARTER / "config.yaml", "config.yaml")
+        payload += f"--{boundary}\r\nContent-Disposition: form-data; name=\"archive\"; filename=\"r3-submission.zip\"\r\nContent-Type: application/zip\r\n\r\n".encode() + stream.getvalue() + f"\r\n--{boundary}--".encode()
+    request_obj = Request(session["server"] + "/api/ragtron-r3", data=payload, headers={"Content-Type":f"multipart/form-data; boundary={boundary}"})
+    try:
+        with urlopen(request_obj, timeout=60) as response: result=json.load(response)
+    except HTTPError as error: raise ValueError(json.loads(error.read().decode()).get("error","Round 3 upload failed.")) from error
+    session["latest_r3"] = result["id"]
+    if not result.get("idempotent"): session["pending"].pop("r3",None)
+    save_session(session); print(f"Round 3 final {result['id']}: {result['status']}.")
+
+def r3_status():
+    result=arena_request(connection(),"r3Receipt"); print(f"Round 3: {result['roundStatus']}.")
+    if result["submission"]: print(f"Latest submission: {result['submission']['id']} ({result['submission']['status']}).")
+    if result.get("score"): print(f"Official F1: {result['score']['points'] / 20:.3f} ({result['score']['points']:.2f}/20).")
 
 
 def r2_request(action, **fields):
@@ -210,27 +300,47 @@ def main():
     login_command.add_argument("--room", required=True)
     login_command.add_argument("--team", required=True)
     login_command.add_argument("--resume", action="store_true", help="use an existing team token")
-    doctor_command = commands.add_parser("doctor")
-    doctor_command.add_argument("--server", help="check connectivity to an ARENA server")
-    for name in ("pull", "run", "submit", "status"):
-        commands.add_parser(name).add_argument("round", choices=["r1", "r2"])
-    check_command = commands.add_parser("check"); check_command.add_argument("round", choices=["r2"])
-    hint_command = commands.add_parser("hint"); hint_command.add_argument("round", choices=["r2"]); hint_command.add_argument("bug", choices=["stale-index","case-filter","embedding-prefix","token-truncation","invalid-overlap","document-mapping","embedding-normalization","poisoned-document"])
+    commands.add_parser("doctor")
+    for name in ("pull", "submit", "status"):
+        commands.add_parser(name).add_argument("round", choices=["r1", "r2", "r3"])
+    commands.add_parser("check").add_argument("round", choices=["r2"])
+    commands.add_parser("run").add_argument("round", choices=["r1", "r2", "r3"])
+    commands.choices["doctor"].add_argument("--server", help="check connectivity to an ARENA server")
+    hint_command = commands.add_parser("hint")
+    hint_command.add_argument("round", choices=["r2"])
+    hint_command.add_argument("bug", choices=["stale-index","case-filter","embedding-prefix","token-truncation","invalid-overlap","document-mapping","embedding-normalization","poisoned-document"])
     args = parser.parse_args()
     try:
         if args.command == "login":
             login(args)
         elif args.command == "doctor":
             doctor(args)
-        elif args.command == "pull" and args.round == "r2": r2_pull()
-        elif args.command == "run" and args.round == "r2":
-            import subprocess; raise SystemExit(subprocess.call([sys.executable, "r2/run_public_tests.py"]))
-        elif args.command == "check": args.kind = "check"; r2_submit(args)
-        elif args.command == "hint": r2_hint(args)
-        elif args.command == "submit" and args.round == "r2": args.kind = "final"; r2_submit(args)
-        elif args.command == "status" and args.round == "r2": r2_status()
+        elif args.round == "r3":
+            {"pull": r3_pull, "run": r3_run, "submit": r3_submit, "status": r3_status}[args.command]()
+        elif args.round == "r2" and args.command == "pull":
+            r2_pull()
+        elif args.round == "r2" and args.command == "run":
+            raise SystemExit(subprocess.call([sys.executable, "r2/run_public_tests.py"]))
+        elif args.command == "check":
+            args.kind = "check"
+            r2_submit(args)
+        elif args.command == "hint":
+            r2_hint(args)
+        elif args.round == "r2" and args.command == "submit":
+            args.kind = "final"
+            r2_submit(args)
+        elif args.round == "r2" and args.command == "status":
+            r2_status()
+        elif args.command == "pull":
+            pull(args.round)
+        elif args.command == "run":
+            practice()
+        elif args.command == "status":
+            status(args.round)
+        elif args.command == "submit" and args.round == "r1":
+            submit()
         else:
-            {"pull": pull, "run": practice, "submit": submit, "status": status}[args.command]()
+            parser.error("Unsupported command for this round.")
     except (ValueError, OSError, BadZipFile) as error:
         parser.exit(1, f"arena: {error}\n")
 

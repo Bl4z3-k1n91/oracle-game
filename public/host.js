@@ -4,8 +4,20 @@ const message = document.querySelector("#host-message");
 const createButton = document.querySelector("#new-room");
 const startButton = document.querySelector("#start-room");
 const closeButton = document.querySelector("#close-room");
-const ragtronControls = document.querySelector("#ragtron-controls");
-const ragtronFinish = document.querySelector("#ragtron-finish");
+const ragtronRounds = document.querySelector("#ragtron-rounds");
+const genericStages = document.querySelector("#generic-stages");
+const roundCards = [...ragtronRounds.querySelectorAll("[data-round]")];
+const roundCommands = [
+  { id: "r1-start", stage: "r1", roomAction: "start" },
+  { id: "ragtron-finish", stage: "r1", action: "finish", confirmation: "Close Round 1 submissions and publish scores after grading?" },
+  { id: "r2-unlock", stage: "r2", roomAction: "unlock" },
+  { id: "ragtron-r2-finish", stage: "r2", action: "finish", confirmation: "Close Round 2 submissions and publish scores after grading?" },
+  { id: "r3-start", stage: "r3", action: "r3Start" },
+  { id: "r3-finish", stage: "r3", action: "r3Finish" },
+  { id: "r3-publish", stage: "r3", action: "r3Publish" },
+  { id: "r4-unlock", stage: "r4", roomAction: "unlock" },
+];
+let roundActionInProgress = false;
 const storageKey = "competition-host-session";
 
 let hostSession = JSON.parse(sessionStorage.getItem(storageKey) || "null");
@@ -26,34 +38,107 @@ const api = async (path, body, method = "POST") => {
   return result;
 };
 
-async function refreshRagtron(pin, action = "board") {
-  const status = document.querySelector("#ragtron-status");
-  try {
-    const result = await api("/api/ragtron", { action, room: pin, hostToken: hostSession.hostToken });
-    if (currentRoom?.pin !== pin) return;
-    const labels = { waiting: "Waiting to start", open: "Accepting submissions", closing: "Grading accepted submissions", published: "Scores published" };
-    status.textContent = result.ready
-      ? `${labels[result.status]} · ${result.submissions} submissions from ${result.teams} teams`
-      : "Prepare the starter on the organizer machine with python -m ragtron.prepare.";
-    startButton.disabled = !result.ready || result.status !== "waiting";
-    closeButton.disabled = result.status === "open" || result.status === "closing";
-    ragtronFinish.disabled = result.status !== "open";
-  } catch (error) {
-    if (currentRoom?.pin === pin) {
-      status.textContent = error.message;
-      ragtronFinish.disabled = currentRoom.status !== "started";
-    }
+const roundStatus = {
+  waiting: "Ready to start",
+  open: "Accepting submissions",
+  closing: "Grading submissions",
+  checking: "Grading submissions",
+  ready: "Ready to publish",
+  published: "Scores published",
+};
+
+function updateRoundControls(room, boards) {
+  const [r1, r2, r3] = boards;
+  const enabled = {
+    "r1-start": r1?.ready && r1.status === "waiting",
+    "ragtron-finish": r1?.status === "open",
+    "r2-unlock": r1?.status === "published" && r2?.status === "waiting" && !room.stageUnlocks.global.includes("r2"),
+    "ragtron-r2-finish": r2?.status === "open",
+    "r3-start": r3?.status === "waiting",
+    "r3-finish": r3?.status === "open",
+    "r3-publish": r3?.status === "ready",
+    "r4-unlock": !room.stageUnlockBlocks?.r4 && !room.stageUnlocks.global.includes("r4"),
+  };
+  for (const { id } of roundCommands) {
+    document.getElementById(id).disabled = roundActionInProgress || !enabled[id];
   }
+  const active = [r1, r2, r3].some(board => ["open", "closing", "checking"].includes(board?.status));
+  closeButton.disabled = roundActionInProgress || !r1 || active;
 }
 
-ragtronFinish.addEventListener("click", async () => {
-  if (!currentRoom || !window.confirm("Close Round 1 submissions and publish scores once grading finishes?")) return;
-  ragtronFinish.disabled = true;
-  await refreshRagtron(currentRoom.pin, "finish");
-  await refreshRoom().catch(error => { message.textContent = error.message; });
-});
+function renderRoundFour(room) {
+  const unlocked = room.stageUnlocks.global.includes("r4");
+  document.querySelector("#r4-status").textContent = unlocked
+    ? "Unlocked · gameplay will be added in a later update."
+    : room.stageUnlockBlocks?.r4 || "Ready to unlock";
+}
+
+async function refreshRagtronRounds(room) {
+  const hostToken = hostSession.hostToken;
+  const stages = new Set(room.event.stages.map(stage => stage.id));
+  const boards = await Promise.allSettled(["r1", "r2", "r3"].map(round => stages.has(round)
+    ? api("/api/ragtron", { action: round === "r3" ? "r3Board" : "board", round, room: room.pin, hostToken })
+    : null));
+  if (currentRoom !== room || roundActionInProgress) return;
+  const [r1, r2, r3] = boards.map(entry => entry.status === "fulfilled" ? entry.value : null);
+
+  const summary = board => `${roundStatus[board.status]} · ${board.submissions} submissions from ${board.teams} teams`;
+  document.querySelector("#ragtron-status").textContent = r1
+    ? r1.ready ? summary(r1) : "Prepare the Round 1 starter on the organizer machine."
+    : "Round 1 status unavailable.";
+  let roundTwoStatus = "Round 2 status unavailable.";
+  if (r2?.status === "waiting") {
+    roundTwoStatus = r1?.status === "published" ? "Ready to unlock" : "Waiting for Round 1 scores";
+  } else if (r2) {
+    roundTwoStatus = r2.status === "open" && !r2.gradingConfigured
+      ? "Practice open · configure the grading container for official submissions"
+      : summary(r2);
+  }
+  document.querySelector("#ragtron-r2-status").textContent = roundTwoStatus;
+  const jobCount = Object.values(r3?.jobs || {}).reduce((sum, count) => sum + count, 0);
+  document.querySelector("#r3-status").textContent = r3
+    ? r3.status === "locked" ? "Waiting for Round 2 scores" : `${roundStatus[r3.status]} · ${jobCount} grading jobs`
+    : "Round 3 status unavailable.";
+  const progress = document.querySelector("#r3-team-progress");
+  progress.hidden = !r3?.teams?.length;
+  progress.innerHTML = (r3?.teams || []).map(item =>
+    `<span class="tag t-info">${esc(item.team)} · ${esc(item.kind)} · ${esc(item.status)}</span>`
+  ).join(" ");
+  updateRoundControls(room, [r1, r2, r3]);
+}
+
+for (const { id, stage, roomAction, action, confirmation } of roundCommands) {
+  document.getElementById(id).addEventListener("click", async () => {
+    if (!currentRoom || roundActionInProgress || (confirmation && !window.confirm(confirmation))) return;
+    const { pin } = currentRoom;
+    const { hostToken } = hostSession;
+    roundActionInProgress = true;
+    updateRoundControls(currentRoom, []);
+    let failure;
+    try {
+      if (roomAction) {
+        await api("/api/room", { action: roomAction, pin, hostToken, stage });
+      } else {
+        await api("/api/ragtron", { action, round: stage, room: pin, hostToken });
+      }
+    } catch (error) {
+      failure = error;
+    } finally {
+      roundActionInProgress = false;
+    }
+    if (currentRoom?.pin !== pin) return;
+    try {
+      await refreshRoom();
+      if (failure) message.textContent = failure.message;
+    } catch (error) {
+      message.textContent = error.message;
+    }
+  });
+}
 
 function renderRoom(room) {
+  const changedRoom = currentRoom?.pin !== room.pin;
+  const isRagtron = room.eventId === "ragtron";
   currentRoom = room;
   roomPin.textContent = `Room ${room.pin}`;
   message.textContent = `${room.event.name} · ${room.status} · ${room.event.version}`;
@@ -63,9 +148,12 @@ function renderRoom(room) {
     : "Waiting for participants.";
 
   const unlocked = new Set(room.stageUnlocks.global);
-  document.querySelector("#stage-controls").innerHTML = room.event.stages.map(stage =>
-    `<div class="tag ${unlocked.has(stage.id) ? "t-success" : "t-info"}">${esc(stage.name)} · ${esc(stage.id)} · ${unlocked.has(stage.id) ? "unlocked" : "locked"}${unlocked.has(stage.id) ? "" : ` <button type="button" data-unlock-stage="${esc(stage.id)}">Unlock</button>`}</div>`
-  ).join(" ");
+  document.querySelector("#stage-controls").innerHTML = (isRagtron ? [] : room.event.stages).map(stage => {
+    const isUnlocked = unlocked.has(stage.id);
+    const blockedReason = room.stageUnlockBlocks?.[stage.id];
+    const unlockButton = isUnlocked ? "" : ` <button type="button" data-unlock-stage="${esc(stage.id)}"${blockedReason ? " disabled" : ""}>Unlock</button>`;
+    return `<div class="tag ${isUnlocked ? "t-success" : "t-info"}">${esc(stage.name)} · ${esc(stage.id)} · ${isUnlocked ? "unlocked" : "locked"}${unlockButton}${blockedReason ? ` <span>${esc(blockedReason)}</span>` : ""}</div>`;
+  }).join(" ");
   document.querySelectorAll("[data-unlock-stage]").forEach(button => {
     button.addEventListener("click", async () => {
       button.disabled = true;
@@ -97,26 +185,34 @@ function renderRoom(room) {
     ? room.activity.slice(0, 100).map(item => `<div class="tag t-info">${esc(new Date(item.createdAt).toLocaleString())} · ${esc(item.player || "Host")} · ${esc(item.event)}</div>`).join("<br>")
     : "No activity recorded.";
 
-  const isRagtron = room.eventId === "ragtron";
+  startButton.hidden = isRagtron;
   startButton.disabled = isRagtron || room.status !== "lobby";
-  closeButton.disabled = isRagtron;
-  eventSelect.disabled = false;
-  ragtronControls.hidden = !isRagtron;
-  ragtronControls.style.display = isRagtron ? "" : "none";
-  if (isRagtron) {
-    document.querySelector("#ragtron-projector").href = `/ragtron.html?room=${encodeURIComponent(room.pin)}`;
-    void refreshRagtron(room.pin);
+  genericStages.hidden = isRagtron;
+  ragtronRounds.hidden = !isRagtron;
+  if (!isRagtron) {
+    closeButton.disabled = false;
+    return;
   }
+
+  if (changedRoom) {
+    closeButton.disabled = true;
+    for (const { id } of roundCommands) document.getElementById(id).disabled = true;
+  }
+  const stagesInRoom = new Set(stages.map(stage => stage.id));
+  for (const card of roundCards) card.hidden = !stagesInRoom.has(card.dataset.round);
+  const projector = `/ragtron.html?room=${encodeURIComponent(room.pin)}`;
+  document.querySelector("#ragtron-projector").href = projector;
+  document.querySelector("#ragtron-r2-projector").href = `${projector}&round=r2`;
+  document.querySelector("#r3-projector").href = `${projector}&round=r3`;
+  renderRoundFour(room);
+  if (!roundActionInProgress) void refreshRagtronRounds(room);
 }
 
 async function refreshRoom() {
   if (!hostSession) return;
-  const result = await api("/api/room", {
-    action: "get",
-    pin: hostSession.pin,
-    hostToken: hostSession.hostToken
-  });
-  renderRoom(result.room);
+  const session = hostSession;
+  const result = await api("/api/room", { action: "get", pin: session.pin, hostToken: session.hostToken });
+  if (hostSession === session) renderRoom(result.room);
 }
 
 async function loadEvents() {
@@ -172,8 +268,9 @@ closeButton.addEventListener("click", async () => {
     sessionStorage.removeItem(storageKey);
     hostSession = null;
     currentRoom = null;
-    ragtronControls.hidden = true;
-    ragtronControls.style.display = "none";
+    ragtronRounds.hidden = true;
+    genericStages.hidden = false;
+    startButton.hidden = false;
     roomPin.textContent = "Host dashboard";
     message.textContent = "Room closed.";
     document.querySelector("#players").textContent = "No active room.";

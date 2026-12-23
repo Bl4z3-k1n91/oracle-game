@@ -3,7 +3,7 @@ import { database, logActivity, transaction } from "../../db/sqlite.js";
 import { getEvent, listEvents } from "../../events/index.js";
 import "../../modules/datasets/index.js";
 import { getDataset } from "../../modules/datasets/dataset-registry.js";
-import { initialUnlockedStages } from "../stages/engine.js";
+import { initialUnlockedStages, stageUnlockBlockReason } from "../stages/engine.js";
 import { digest, fail, issueToken, requireHost, requireMember, requireRoom, requireTeam, roomEvent, roomLifetimeMs, teamName } from "./access.js";
 import { roomView } from "./view.js";
 
@@ -57,6 +57,8 @@ function join(room, name) {
 
 function unlock(room, stage, player = null) {
   if (!roomEvent(room).stages.some(item => item.id === stage)) fail(400, "Invalid stage");
+  const blockedReason = stageUnlockBlockReason(room, stage);
+  if (blockedReason) fail(409, blockedReason);
   if (player !== null) requireMember(room, player);
   // SQLite allows multiple NULL values in a composite key for global unlocks.
   const existing = database.prepare(`

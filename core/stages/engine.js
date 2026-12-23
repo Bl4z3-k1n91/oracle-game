@@ -1,4 +1,13 @@
 import { getEvent } from "../events/registry.js";
+import { database } from "../../db/sqlite.js";
+
+export function stageUnlockBlockReason(room, stageId) {
+  if (room.event_id !== "ragtron" || stageId !== "r4") return null;
+  const published = database.prepare(
+    "SELECT 1 FROM ragtron_r3_rounds WHERE room_pin = ? AND published_at IS NOT NULL"
+  ).get(room.pin);
+  return published ? null : "Publish Round 3 before unlocking Round 4.";
+}
 
 export function stageIsUnlocked(eventId, stageId, unlockedStages = []) {
   const event = getEvent(eventId);

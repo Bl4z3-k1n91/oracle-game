@@ -1,5 +1,6 @@
 import { database } from "../../db/sqlite.js";
 import { roomEvent, roomExpiry } from "./access.js";
+import { stageUnlockBlockReason } from "../stages/engine.js";
 
 export function roomView(room, { host = false, player = null } = {}) {
   const event = roomEvent(room);
@@ -41,6 +42,10 @@ export function roomView(room, { host = false, player = null } = {}) {
   }
   if (!host) return view;
 
+  view.stageUnlockBlocks = Object.fromEntries(event.stages.flatMap(stage => {
+    const reason = stageUnlockBlockReason(room, stage.id);
+    return reason ? [[stage.id, reason]] : [];
+  }));
   view.players = database.prepare(
     "SELECT name, joined_at AS joinedAt FROM game_players WHERE room_pin = ? ORDER BY joined_at"
   ).all(room.pin);
