@@ -65,6 +65,21 @@ class RoundTwoArchiveTests(unittest.TestCase):
             with self.assertRaises(ArchiveError):
                 inspect_archive(missing)
 
+    def test_windows_drive_case_collision_backslash_and_oversized_file_are_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cases = {
+                "drive-path": {"kit-manifest.json": json.dumps(MANIFEST), "C:/pipeline/retriever.py": "x"},
+                "backslash": {"kit-manifest.json": json.dumps(MANIFEST), "pipeline\\..\\escape.py": "x"},
+                "case-collision": {"kit-manifest.json": json.dumps(MANIFEST), "pipeline/retriever.py": "a", "pipeline/Retriever.py": "b"},
+                "oversized-entry": {"kit-manifest.json": json.dumps(MANIFEST), "pipeline/retriever.py": "x" * (512 * 1024 + 1)},
+            }
+            for name, files in cases.items():
+                archive = root / f"{name}.zip"
+                write_archive(archive, files)
+                with self.subTest(name=name), self.assertRaises(ArchiveError):
+                    inspect_archive(archive)
+
 
 if __name__ == "__main__":
     unittest.main()
