@@ -144,8 +144,28 @@ function renderRoom(room) {
   message.textContent = `${room.event.name} · ${room.status} · ${room.event.version}`;
   document.querySelector("#player-count").textContent = room.players.length;
   document.querySelector("#players").innerHTML = room.players.length
-    ? room.players.map(player => `<div class="tag t-info">${esc(player.name)}</div>`).join(" ")
+    ? room.players.map(player => `<div class="tag t-info">${esc(player.name)} <button type="button" data-recover-team="${esc(player.name)}">Issue recovery</button></div>`).join(" ")
     : "Waiting for participants.";
+  document.querySelectorAll("[data-recover-team]").forEach(button => {
+    button.addEventListener("click", async () => {
+      const team = button.dataset.recoverTeam;
+      if (!window.confirm(`Issue a one-time recovery token for team "${team}"?`)) return;
+      button.disabled = true;
+      try {
+        const result = await api("/api/room", {
+          action: "issueRecovery",
+          pin: room.pin,
+          hostToken: hostSession.hostToken,
+          player: team
+        });
+        window.prompt(`One-time recovery token for ${team} (expires ${new Date(result.expiresAt).toLocaleTimeString()}):`, result.recoveryToken);
+        await refreshRoom();
+      } catch (error) {
+        message.textContent = error.message;
+        button.disabled = false;
+      }
+    });
+  });
 
   const unlocked = new Set(room.stageUnlocks.global);
   document.querySelector("#stage-controls").innerHTML = (isRagtron ? [] : room.event.stages).map(stage => {
