@@ -17,13 +17,17 @@ const { queueR2Archive } = await import("../events/ragtron/r2/intake.js");
 const {
   claimNextR2Job,
   classifyGraderFailure,
+  cleanupStaleR2Containers,
   cleanupStagingDirectory,
   completeR2Job,
   dockerArguments,
   getR2QueueStats,
   heartbeatR2Job,
+  isContainerProtectedByActiveLease,
   normalizeDockerMountSource,
   processNextR2Job,
+  requeueBlockedR2Job,
+  runDockerGrade,
   runSeparatedGrade,
   sandboxDockerArguments,
   setR2GraderReadinessProbeForTests,
@@ -301,4 +305,85 @@ test("SQLite global scheduler enforces max concurrency, fair team order, heartbe
     if (prevRetries === undefined) delete process.env.RAGTRON_R2_MAX_RETRIES;
     else process.env.RAGTRON_R2_MAX_RETRIES = prevRetries;
   }
+});
+
+test("permanent missing-archive blocked jobs do not auto-requeue until explicit admin requeue", async () => {
+  setR2GraderReadinessProbeForTests(() => true);
+  database.prepare("DELETE FROM ragtron_r2_artifacts").run();
+  const created = roomAction({ action: "create", eventId: "ragtron" });
+  roomAction({ action: "join", pin: created.room.pin, player: "missingTeam" });
+  const z = join(temporary, "missing-loop.zip");
+  createArchive(z, created.room.pin, "missingTeam");
+  const id = randomUUID();
+  queueR2Archive({ room: created.room.pin, player: "missingTeam", submissionId: id, kind: "final", archive: readFileSync(z) });
+
+  const blocked = await processNextR2Job(async () => {
+    throw Object.assign(new Error("archive missing"), { classification: "organizer-infrastructure", code: "ARCHIVE_UNAVAILABLE" });
+  });
+  assert.equal(blocked.status, "blocked");
+  const row1 = database.prepare("SELECT status, failure_classification, attempt_count FROM ragtron_r2_artifacts WHERE id=?").get(id);
+  assert.equal(row1.status, "blocked");
+  assert.equal(row1.failure_classification, "organizer-artifact-missing");
+  assert.equal(row1.attempt_count, 1);
+
+  // Subsequent worker ticks MUST NOT automatically requeue the missing-archive job.
+  assert.equal(await processNextR2Job(async () => { throw new Error("must not run"); }), null);
+  const row2 = database.prepare("SELECT status, attempt_count FROM ragtron_r2_artifacts WHERE id=?").get(id);
+  assert.equal(row2.status, "blocked");
+  assert.equal(row2.attempt_count, 1);
+
+  // Explicit administrator requeue after repair allows processing again.
+  assert.equal(requeueBlockedR2Job(id, { actor: "host" }), true);
+  const allBugs = Object.fromEntries(["stale-index", "case-filter", "embedding-prefix", "token-truncation", "invalid-overlap", "document-mapping", "embedding-normalization", "poisoned-document"].map(k => [k, true]));
+  const recovered = await processNextR2Job(async () => ({ schemaVersion: 1, ok: true, bugs: allBugs, baselineRecall: 0, submissionRecall: 1, failures: 0, errors: 0 }));
+  assert.equal(recovered.status, "graded");
+});
+
+test("runDockerGrade rejects custom legacy grader image overrides in production separated mode", async () => {
+  const prevProd = process.env.RAGTRON_R2_PRODUCTION;
+  const prevMode = process.env.RAGTRON_R2_GRADER_MODE;
+  const prevHidden = process.env.RAGTRON_R2_HIDDEN_TESTS_DIR;
+  try {
+    process.env.RAGTRON_R2_PRODUCTION = "1";
+    process.env.RAGTRON_R2_GRADER_MODE = "separated";
+    process.env.RAGTRON_R2_HIDDEN_TESTS_DIR = temporary;
+    const z = join(temporary, "prod-override.zip");
+    createArchive(z);
+    await assert.rejects(
+      () => runDockerGrade(z, randomUUID(), "ragtron-r2-legacy-override:0.9.0"),
+      { code: "LEGACY_MODE_FORBIDDEN_IN_PRODUCTION", classification: "organizer-infrastructure" }
+    );
+  } finally {
+    if (prevProd === undefined) delete process.env.RAGTRON_R2_PRODUCTION; else process.env.RAGTRON_R2_PRODUCTION = prevProd;
+    if (prevMode === undefined) delete process.env.RAGTRON_R2_GRADER_MODE; else process.env.RAGTRON_R2_GRADER_MODE = prevMode;
+    if (prevHidden === undefined) delete process.env.RAGTRON_R2_HIDDEN_TESTS_DIR; else process.env.RAGTRON_R2_HIDDEN_TESTS_DIR = prevHidden;
+  }
+});
+
+test("lease-aware cleanup protects active worker sandboxes and removes only orphaned containers", () => {
+  database.prepare("DELETE FROM ragtron_r2_artifacts").run();
+  const created = roomAction({ action: "create", eventId: "ragtron" });
+  roomAction({ action: "join", pin: created.room.pin, player: "activeTeam" });
+  const z = join(temporary, "active-sbx.zip");
+  createArchive(z, created.room.pin, "activeTeam");
+  const activeId = randomUUID();
+  queueR2Archive({ room: created.room.pin, player: "activeTeam", submissionId: activeId, kind: "check", archive: readFileSync(z) });
+  const activeJob = claimNextR2Job();
+  assert.equal(activeJob.id, activeId);
+
+  const prefix = activeId.slice(0, 24);
+  const activeSandbox = `ragtron-r2-sbx-${prefix}-a1b2c3d4`;
+  const activeLegacy = `ragtron-r2-${prefix}-deadbeef`;
+  const orphanSandbox = "ragtron-r2-sbx-00000000-0000-4000-8000-11223344";
+  assert.equal(isContainerProtectedByActiveLease(activeSandbox, [activeId]), true);
+  assert.equal(isContainerProtectedByActiveLease(activeLegacy, [activeId]), true);
+  assert.equal(isContainerProtectedByActiveLease(orphanSandbox, [activeId]), false);
+
+  const removed = [];
+  const count = cleanupStaleR2Containers({
+    listContainers: () => [activeSandbox, activeLegacy, orphanSandbox],
+    removeContainer: name => removed.push(name)
+  });
+  assert.equal(count, 1);
+  assert.deepEqual(removed, [orphanSandbox]);
 });

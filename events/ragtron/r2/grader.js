@@ -36,7 +36,6 @@ export function maxRetryAttempts() {
 
 export function configuredTimeouts() {
   return {
-    queueTimeoutMs: positiveIntEnv("RAGTRON_R2_QUEUE_TIMEOUT_MS", 600_000),
     sandboxStartTimeoutMs: positiveIntEnv("RAGTRON_R2_SANDBOX_START_TIMEOUT_MS", 20_000),
     sandboxReadyTimeoutMs: positiveIntEnv("RAGTRON_R2_SANDBOX_READY_TIMEOUT_MS", 15_000),
     rpcWallTimeoutMs: positiveIntEnv("RAGTRON_R2_RPC_WALL_TIMEOUT_MS", 8_000),
@@ -247,12 +246,39 @@ function killContainer(containerName) {
   } catch {}
 }
 
-export function cleanupStaleR2Containers() {
-  try {
+export function isContainerProtectedByActiveLease(containerName, activeJobIds = []) {
+  if (typeof containerName !== "string" || !containerName) return false;
+  for (const jobId of activeJobIds) {
+    const prefix = String(jobId).replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 24);
+    if (!prefix) continue;
+    if (containerName.startsWith(`ragtron-r2-sbx-${prefix}-`) || containerName.startsWith(`ragtron-r2-${prefix}-`)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function cleanupStaleR2Containers({
+  now = Date.now(),
+  listContainers = () => {
     const output = execFileSync("docker", ["ps", "-a", "--filter", "name=ragtron-r2-", "--format", "{{.Names}}"], { timeout: 5_000, encoding: "utf8", windowsHide: true });
-    const names = output.trim().split(/\r?\n/).filter(Boolean);
-    for (const name of names) killContainer(name);
-    return names.length;
+    return output.trim().split(/\r?\n/).filter(Boolean);
+  },
+  removeContainer = killContainer
+} = {}) {
+  try {
+    const names = listContainers();
+    if (!names.length) return 0;
+    const activeIds = database.prepare(
+      "SELECT id FROM ragtron_r2_artifacts WHERE status = 'grading' AND lease_expires_at > ?"
+    ).all(now).map(row => row.id);
+    let removed = 0;
+    for (const name of names) {
+      if (isContainerProtectedByActiveLease(name, activeIds)) continue;
+      removeContainer(name);
+      removed += 1;
+    }
+    return removed;
   } catch {
     return 0;
   }
@@ -346,8 +372,14 @@ export function runSeparatedGrade(archivePath, jobId = null, options = {}) {
 }
 
 export function runDockerGrade(archivePath, jobId = null, graderImage = configuredGraderImage()) {
-  if (isProductionR2Mode() && !isSeparatedMode()) {
-    return Promise.reject(infrastructureError("Production grading requires RAGTRON_R2_GRADER_MODE=separated.", "LEGACY_MODE_FORBIDDEN_IN_PRODUCTION"));
+  if (isProductionR2Mode()) {
+    if (!isSeparatedMode()) {
+      return Promise.reject(infrastructureError("Production grading requires RAGTRON_R2_GRADER_MODE=separated.", "LEGACY_MODE_FORBIDDEN_IN_PRODUCTION"));
+    }
+    if (graderImage !== undefined && graderImage !== configuredGraderImage() && graderImage !== configuredSandboxImage()) {
+      return Promise.reject(infrastructureError("Legacy or custom grader images are forbidden in production separated mode.", "LEGACY_MODE_FORBIDDEN_IN_PRODUCTION"));
+    }
+    return runSeparatedGrade(archivePath, jobId);
   }
   if (isSeparatedMode() && graderImage === configuredGraderImage()) {
     return runSeparatedGrade(archivePath, jobId);
@@ -466,6 +498,8 @@ export function getR2QueueStats(now = Date.now()) {
 }
 
 function resumeBlockedR2Jobs(now = Date.now()) {
+  // Only auto-resume transient grader-unavailable blocks. Permanent missing-artifact,
+  // config-error, and retry-exhausted jobs require explicit administrator requeue.
   return transaction(() => {
     const jobs = database.prepare("SELECT id, room_pin, player_name FROM ragtron_r2_artifacts WHERE status='blocked' AND failure_classification='organizer-infrastructure'").all();
     for (const job of jobs) {
@@ -473,6 +507,27 @@ function resumeBlockedR2Jobs(now = Date.now()) {
       logActivity(job.room_pin, job.player_name, "r2_grading_resumed", { submissionId: job.id });
     }
     return jobs.length;
+  });
+}
+
+export function requeueBlockedR2Job(submissionId, { actor = "host", now = Date.now() } = {}) {
+  return transaction(() => {
+    const job = database.prepare("SELECT id, room_pin, player_name, status, failure_classification FROM ragtron_r2_artifacts WHERE id=?").get(submissionId);
+    if (!job || job.status !== "blocked") return false;
+    const update = database.prepare(`
+      UPDATE ragtron_r2_artifacts
+      SET status='queued', failure_classification=NULL, attempt_count=0,
+          next_retry_at=NULL, lease_token=NULL, lease_expires_at=NULL, updated_at=?
+      WHERE id=? AND status='blocked'
+    `).run(now, submissionId);
+    if (update.changes === 1) {
+      logActivity(job.room_pin, job.player_name, "r2_grading_admin_requeued", {
+        submissionId,
+        actor,
+        previousClassification: job.failure_classification
+      });
+    }
+    return update.changes === 1;
   });
 }
 
@@ -528,16 +583,25 @@ export async function processNextR2Job(grade = runDockerGrade) {
     console.error(`RAGtron Round 2 grader failed on ${job.id}: ${error.cause?.code || error.code || error.name}`);
     const infrastructureUnavailable = error.classification === "organizer-infrastructure" || !isR2GraderReady();
     const attemptCount = job.attempt_count || 1;
-    const permanentInfra = String(error.code || "").startsWith("ARCHIVE_")
-      || ["HIDDEN_TESTS_UNAVAILABLE", "PER_JOB_FORBIDDEN_IN_PRODUCTION", "LEGACY_MODE_FORBIDDEN_IN_PRODUCTION"].includes(error.code);
+    const isArtifactError = String(error.code || "").startsWith("ARCHIVE_");
+    const isConfigError = ["HIDDEN_TESTS_UNAVAILABLE", "PER_JOB_FORBIDDEN_IN_PRODUCTION", "LEGACY_MODE_FORBIDDEN_IN_PRODUCTION"].includes(error.code);
+    const permanentInfra = isArtifactError || isConfigError;
     const canRetry = infrastructureUnavailable
       && isR2GraderReady()
       && attemptCount < maxRetryAttempts()
       && !permanentInfra;
     const status = canRetry ? "retryable" : infrastructureUnavailable ? "blocked" : "failed";
-    const classification = infrastructureUnavailable ? "organizer-infrastructure" : (error.classification || "participant-runtime");
+    const classification = !infrastructureUnavailable
+      ? (error.classification || "participant-runtime")
+      : isArtifactError
+        ? "organizer-artifact-missing"
+        : isConfigError
+          ? "organizer-config-error"
+          : !canRetry && attemptCount >= maxRetryAttempts()
+            ? "organizer-infrastructure-exhausted"
+            : "organizer-infrastructure";
     const reason = infrastructureUnavailable
-      ? (error.code?.startsWith?.("ARCHIVE_") ? "archive-unavailable" : "grader-unavailable")
+      ? (isArtifactError ? "archive-unavailable" : isConfigError ? "config-error" : "grader-unavailable")
       : classification === "participant-archive" ? "invalid-archive" : "grading-failed";
     const backoffMs = canRetry ? Math.min(30_000, 1_000 * (2 ** (attemptCount - 1))) : null;
     const nextRetryAt = backoffMs != null ? Date.now() + backoffMs : null;

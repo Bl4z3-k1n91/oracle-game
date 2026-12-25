@@ -244,16 +244,81 @@ class ArenaBrowserHandoffTests(unittest.TestCase):
 
         session = {"server": "http://localhost:3000", "room": "123456", "player": "alpha", "teamToken": "tok"}
         with tempfile.TemporaryDirectory() as directory:
+            session_path = Path(directory) / ".arena" / "session.json"
             archive = Path(directory) / "r2-submission.zip"
             archive.write_bytes(b"PK-test")
             old_cwd = Path.cwd()
             try:
                 import os
                 os.chdir(directory)
-                with patch.dict(ARENA_GLOBALS, {"connection": lambda: session, "urlopen": fake_urlopen}), redirect_stdout(StringIO()):
+                with patch.dict(ARENA_GLOBALS, {"SESSION": session_path, "connection": lambda: dict(session), "urlopen": fake_urlopen}), redirect_stdout(StringIO()):
                     ARENA["r2_submit"](argparse.Namespace(kind="final"))
             finally:
                 os.chdir(old_cwd)
+            saved = json.loads(session_path.read_text(encoding="utf-8"))
+            self.assertNotIn("pendingR2Upload", saved)
+            self.assertEqual(saved["latestR2Upload"], "sub-1")
         boundary = captured["content_type"].split("boundary=", 1)[1].encode("ascii")
         self.assertTrue(captured["body"].endswith(b"\r\n--" + boundary + b"--"))
         self.assertFalse(captured["body"].endswith(b"\r\n"))
+
+    def test_r2_submit_reuses_submission_id_after_lost_response_and_rotates_on_change(self):
+        seen_ids = []
+        should_drop = [True]
+
+        class FakeResponse:
+            def __init__(self, sub_id):
+                self.sub_id = sub_id
+            def __enter__(self):
+                return self
+            def __exit__(self, *exc):
+                return False
+            def read(self):
+                return json.dumps({"id": self.sub_id, "status": "queued"}).encode("utf-8")
+
+        def extract_submission_id(body):
+            marker = b'name="submissionId"\r\n\r\n'
+            start = body.index(marker) + len(marker)
+            end = body.index(b"\r\n", start)
+            return body[start:end].decode("utf-8")
+
+        def fake_urlopen(req, timeout=60):
+            sub_id = extract_submission_id(req.data)
+            seen_ids.append(sub_id)
+            if should_drop[0]:
+                should_drop[0] = False
+                raise TimeoutError("simulated lost HTTP response after server accepted upload")
+            return FakeResponse(sub_id)
+
+        base_session = {"server": "http://localhost:3000", "room": "123456", "player": "alpha", "teamToken": "tok"}
+        with tempfile.TemporaryDirectory() as directory:
+            session_path = Path(directory) / ".arena" / "session.json"
+            session_path.parent.mkdir(parents=True, exist_ok=True)
+            session_path.write_text(json.dumps(base_session), encoding="utf-8")
+            archive = Path(directory) / "r2-submission.zip"
+            archive.write_bytes(b"PK-same-archive")
+            old_cwd = Path.cwd()
+            try:
+                import os
+                os.chdir(directory)
+                with patch.dict(ARENA_GLOBALS, {"SESSION": session_path, "urlopen": fake_urlopen}), redirect_stdout(StringIO()):
+                    # First attempt uploads and loses HTTP response -> pendingR2Upload stays persisted.
+                    with self.assertRaises(TimeoutError):
+                        ARENA["r2_submit"](argparse.Namespace(kind="final"))
+                    pending = json.loads(session_path.read_text(encoding="utf-8"))["pendingR2Upload"]
+                    self.assertEqual(pending["kind"], "final")
+                    self.assertEqual(pending["id"], seen_ids[0])
+
+                    # Retry of identical archive & kind MUST reuse the exact same submissionId.
+                    ARENA["r2_submit"](argparse.Namespace(kind="final"))
+                    self.assertEqual(seen_ids[1], seen_ids[0])
+                    after_ok = json.loads(session_path.read_text(encoding="utf-8"))
+                    self.assertNotIn("pendingR2Upload", after_ok)
+                    self.assertEqual(after_ok["latestR2Upload"], seen_ids[0])
+
+                    # Modified archive generates a brand-new submissionId.
+                    archive.write_bytes(b"PK-modified-archive")
+                    ARENA["r2_submit"](argparse.Namespace(kind="final"))
+                    self.assertNotEqual(seen_ids[2], seen_ids[0])
+            finally:
+                os.chdir(old_cwd)

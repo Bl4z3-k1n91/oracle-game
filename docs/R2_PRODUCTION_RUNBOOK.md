@@ -29,11 +29,10 @@ RAGTRON_PYTHON=/path/to/python3.12
 
 # Concurrency & bounded queue (defaults shown)
 RAGTRON_R2_MAX_CONCURRENT_GRADING_JOBS=2
-RAGTRON_R2_MAX_QUEUE_DEPTH=120
+RAGTRON_R2_MAX_QUEUE_DEPTH=330
 RAGTRON_R2_MAX_RETRIES=3
 
 # Separate timeout controls (defaults shown)
-RAGTRON_R2_QUEUE_TIMEOUT_MS=600000
 RAGTRON_R2_SANDBOX_START_TIMEOUT_MS=20000
 RAGTRON_R2_SANDBOX_READY_TIMEOUT_MS=15000
 RAGTRON_R2_RPC_WALL_TIMEOUT_MS=8000
@@ -41,7 +40,9 @@ RAGTRON_R2_RPC_CPU_SECONDS=4
 RAGTRON_R2_JOB_TIMEOUT_MS=120000
 ```
 
-> **Fail-closed guarantee:** In production mode (`NODE_ENV=production` or `RAGTRON_R2_PRODUCTION=1`), `per-job` mode and legacy single-container fallback are explicitly rejected (`PER_JOB_FORBIDDEN_IN_PRODUCTION` / `LEGACY_MODE_FORBIDDEN_IN_PRODUCTION`).
+> **Queue capacity policy:** Capacity defaults to `330` pending jobs (sized for `33 teams × (8 checks + 1 final) = 297` submissions with headroom for retries and synchronized 60-second check bursts). Queueing remains strictly bounded (`503` backpressure above capacity). Accepted jobs are never discarded due to queue wait time.
+>
+> **Fail-closed guarantee:** In production mode (`NODE_ENV=production` or `RAGTRON_R2_PRODUCTION=1`), `per-job` mode, custom/legacy image overrides, and legacy single-container fallback are explicitly rejected (`PER_JOB_FORBIDDEN_IN_PRODUCTION` / `LEGACY_MODE_FORBIDDEN_IN_PRODUCTION`).
 
 ## 3. Docker Image Build & Preload
 Build the minimal untrusted sandbox image **before** the event (contains only `archive.py` and `sandbox_worker.py`):
@@ -94,11 +95,12 @@ Exits non-zero if any mandatory check fails (Node >= 22.5, Python >= 3.10, Docke
 
 ## 10. Timeout & Failure Classification
 - **Participant failures** (`failed`, `participant-runtime` / `participant-archive`): syntax/runtime exception, corrupt ZIP, `RLIMIT_CPU` exceeded (`SIGXCPU`/exit `152`), or single RPC wall timeout after worker readiness.
-- **Infrastructure failures** (`retryable` -> `blocked`, `organizer-infrastructure`): Docker daemon unavailable, image unavailable, container startup/readiness timeout, missing archive, missing hidden tests, or host deadline overrun. Transient infrastructure errors retry up to `RAGTRON_R2_MAX_RETRIES` with exponential backoff (`1s, 2s, 4s, ...` capped at `30s`) and **never** become zero scores.
+- **Transient infrastructure failures** (`retryable` → `blocked`, `organizer-infrastructure` / `organizer-infrastructure-exhausted`): Docker daemon unavailable, image unavailable, container startup/readiness timeout, or host deadline overrun. Temporary grader-unavailable blocks resume automatically when readiness returns; transient runtime errors retry up to `RAGTRON_R2_MAX_RETRIES` with exponential backoff (`1s, 2s, 4s, ...` capped at `30s`) and **never** become zero scores.
+- **Permanent blocked failures** (`blocked`, `organizer-artifact-missing` / `organizer-config-error` / `organizer-infrastructure-exhausted`): missing/unreadable archives, invalid production config, or exhausted retries. These **never** auto-requeue in a loop; after repairing the underlying issue, an administrator must explicitly call `requeueBlockedR2Job(submissionId, { actor: "host" })`.
 
 ## 11. Failed Worker & Docker Recovery
 - If Node.js or Python crashes mid-job, the job's SQLite lease expires (`150s`), `claimNextR2Job()` re-acquires the same immutable submission, and `completeR2Job()` fences completion with `lease_token`.
-- On restart, `startR2Worker()` runs `cleanupStaleR2Containers()` to remove any leftover `ragtron-r2-*` / `ragtron-r2-sbx-*` containers.
+- On restart, `startR2Worker()` runs **lease-aware** `cleanupStaleR2Containers()`, skipping any `ragtron-r2-*` / `ragtron-r2-sbx-*` container matching an active unexpired lease owned by another worker, removing only orphaned containers.
 - If Docker Desktop stalls: restart Docker Desktop, verify `node scripts/r2-preflight.mjs`, and confirm `blocked` jobs resume automatically once `isR2GraderReady()` returns `true`.
 
 ## 12. Staging & Artifact Retention

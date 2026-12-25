@@ -81,7 +81,9 @@ export function queueR2Archive({ room, player, submissionId, kind, archive }) {
         return { id: submissionId, status: existing.status, idempotent: true };
       }
       verifyManifest(stored.manifest, room, player);
-      const maxQueueDepth = Math.max(1, Number.parseInt(process.env.RAGTRON_R2_MAX_QUEUE_DEPTH || "120", 10) || 120);
+      // Bounded capacity sized for 33 teams x (8 checks + 1 final) = 297 submissions
+      // plus headroom for synchronized 60s check waves and bounded retries.
+      const maxQueueDepth = Math.max(1, Number.parseInt(process.env.RAGTRON_R2_MAX_QUEUE_DEPTH || "330", 10) || 330);
       const pending = database.prepare("SELECT COUNT(*) AS count FROM ragtron_r2_artifacts WHERE status IN ('queued','grading','retryable','blocked')").get().count;
       if (pending >= maxQueueDepth) {
         fail(503, "Round 2 grading queue is currently full. Please retry shortly.");

@@ -3,6 +3,7 @@
 
 import argparse
 import getpass
+import hashlib
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
@@ -531,17 +532,41 @@ def r2_status():
 
 
 def r2_submit(args):
-    import mimetypes
-    boundary = "----arena" + uuid4().hex
     session = connection(); archive = Path("r2-submission.zip")
     if not archive.is_file(): raise ValueError("Create r2-submission.zip containing kit-manifest.json and pipeline/ first.")
-    fields = {"room":session["room"],"player":session["player"],"teamToken":session["teamToken"],"submissionId":str(uuid4()),"kind":args.kind}
-    body = b"".join([f"--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n".encode() for k,v in fields.items()])
-    body += f"--{boundary}\r\nContent-Disposition: form-data; name=\"archive\"; filename=\"r2-submission.zip\"\r\nContent-Type: application/zip\r\n\r\n".encode()+archive.read_bytes()+f"\r\n--{boundary}--".encode()
-    request_obj=Request(session["server"]+"/api/ragtron-r2",data=body,headers={"Content-Type":f"multipart/form-data; boundary={boundary}"})
+    archive_bytes = archive.read_bytes()
+    archive_sha256 = hashlib.sha256(archive_bytes).hexdigest()
+    pending = session.get("pendingR2Upload")
+    if (
+        isinstance(pending, dict)
+        and pending.get("kind") == args.kind
+        and pending.get("sha256") == archive_sha256
+        and isinstance(pending.get("id"), str)
+        and pending["id"]
+    ):
+        submission_id = pending["id"]
+    else:
+        submission_id = str(uuid4())
+        session["pendingR2Upload"] = {"kind": args.kind, "id": submission_id, "sha256": archive_sha256}
+        save_session(session)
+    boundary = "----arena" + uuid4().hex
+    fields = {"room": session["room"], "player": session["player"], "teamToken": session["teamToken"], "submissionId": submission_id, "kind": args.kind}
+    body = b"".join([f"--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n".encode() for k, v in fields.items()])
+    body += f"--{boundary}\r\nContent-Disposition: form-data; name=\"archive\"; filename=\"r2-submission.zip\"\r\nContent-Type: application/zip\r\n\r\n".encode() + archive_bytes + f"\r\n--{boundary}--".encode()
+    request_obj = Request(session["server"] + "/api/ragtron-r2", data=body, headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
     try:
-        with urlopen(request_obj,timeout=60) as response: result=json.load(response)
-    except HTTPError as error: raise ValueError(json.loads(error.read().decode()).get("error","Round 2 upload failed.")) from error
+        with urlopen(request_obj, timeout=60) as response:
+            result = json.load(response)
+    except HTTPError as error:
+        raw = error.read().decode(errors="replace")
+        try:
+            message = json.loads(raw).get("error", "Round 2 upload failed.")
+        except (ValueError, TypeError):
+            message = f"Round 2 upload failed (HTTP {error.code})."
+        raise ValueError(message) from error
+    session.pop("pendingR2Upload", None)
+    session["latestR2Upload"] = result["id"]
+    save_session(session)
     print(f"Round 2 {args.kind} {result['id']}: {result['status']}.")
 
 
