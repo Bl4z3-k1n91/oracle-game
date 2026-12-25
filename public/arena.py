@@ -527,7 +527,13 @@ def r2_hint(args):
 def r2_status():
     result = r2_request("r2Receipt")
     print(f"Round 2: {result['roundStatus']}.")
-    if result["submission"]: print(f"Latest submission: {result['submission']['id']} ({result['submission']['status']}).")
+    submission = result.get("submission")
+    if submission:
+        print(f"Latest submission: {submission['id']} ({submission['status']}).")
+        bugs = submission.get("bugs")
+        if isinstance(bugs, dict):
+            for bug_id, passed in bugs.items():
+                print(f"  {bug_id}: {'pass' if passed else 'fail'}")
     if result.get("score") is not None: print(f"Official score: {result['score']['points']:.2f}/20.")
 
 
