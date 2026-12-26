@@ -3,16 +3,24 @@
 
 import argparse
 import getpass
+import hashlib
+import hmac
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
 from pathlib import Path
+import re
+import secrets
 import subprocess
 import sys
 from tempfile import NamedTemporaryFile, TemporaryDirectory
+import threading
+import time
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 from uuid import uuid4
+import webbrowser
 from zipfile import BadZipFile, ZipFile
 
 
@@ -21,6 +29,12 @@ STARTER = Path("r1")
 R3_STARTER = Path("r3")
 KIT_FILES = {"config.yaml", "CHEATSHEET.md", "corpus.jsonl", "practice.jsonl", "retriever.py"}
 SABOTAGE_FILES = {"CHEATSHEET.md", "check.py", "pipeline/__init__.py", "pipeline/documents.py", "pipeline/chunks.py", "pipeline/encoding.py"}
+CALLBACK_PATH = "/arena/callback"
+MAX_CALLBACK_BYTES = 4096
+MAX_TOKEN_LENGTH = 512
+DEFAULT_LOGIN_TIMEOUT = 180
+TEAM_PATTERN = re.compile(r"^[a-zA-Z0-9_-]{1,20}$")
+PIN_PATTERN = re.compile(r"^\d{6}$")
 
 
 def request(server, route, body, *, binary=False):
@@ -57,19 +71,272 @@ def save_session(session):
             temporary.unlink(missing_ok=True)
 
 
-def login(args):
-    host = urlsplit(args.server)
+def _validate_login_target(server, room, team):
+    host = urlsplit(server)
     if host.scheme not in {"http", "https"} or not host.hostname or host.username or host.query or host.fragment or host.path not in {"", "/"}:
         raise ValueError("Provide the base ARENA URL, for example http://localhost:3000.")
-    server = args.server.rstrip("/")
+    if not PIN_PATTERN.fullmatch(room):
+        raise ValueError("Provide a six-digit room PIN.")
+    if not TEAM_PATTERN.fullmatch(team):
+        raise ValueError("Use 1-20 letters, digits, underscores or hyphens for the team name.")
+    return server.rstrip("/"), f"{host.scheme}://{host.netloc}"
+
+
+def start_callback_server(expected_origin, expected_room, expected_team, expected_state, port=0, timeout=DEFAULT_LOGIN_TIMEOUT):
+    if not isinstance(port, int) or isinstance(port, bool) or not (0 <= port <= 65535):
+        raise ValueError("Callback port must be between 0 and 65535.")
+    if not isinstance(timeout, (int, float)) or timeout <= 0 or timeout > 600:
+        raise ValueError("Login timeout must be between 1 and 600 seconds.")
+
+    lock = threading.Lock()
+    done_event = threading.Event()
+    deadline = time.monotonic() + float(timeout)
+    state_holder = {"done": False, "cancelled": False, "token": None}
+
+    class CallbackHandler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, format, *args):  # noqa: A002
+            # Never log callback requests, headers, states, or tokens.
+            return
+
+        def _drain_small_body(self):
+            raw_length = self.headers.get("Content-Length")
+            try:
+                length = int(raw_length) if raw_length is not None else 0
+            except ValueError:
+                return
+            # Bound draining so large/malicious bodies cannot stall the handler,
+            # while small rejected payloads still receive their HTTP response cleanly on Windows.
+            if 0 < length <= 65536:
+                remaining = length
+                while remaining > 0:
+                    chunk = self.rfile.read(min(remaining, 8192))
+                    if not chunk:
+                        break
+                    remaining -= len(chunk)
+
+        def _send_json(self, status, payload, origin=None):
+            body = json.dumps(payload).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "close")
+            if origin:
+                self.send_header("Access-Control-Allow-Origin", origin)
+                self.send_header("Access-Control-Allow-Methods", "POST, OPTIONS")
+                self.send_header("Access-Control-Allow-Headers", "Content-Type")
+                self.send_header("Access-Control-Max-Age", "60")
+                self.send_header("Vary", "Origin")
+            self.end_headers()
+            self.wfile.write(body)
+            self.wfile.flush()
+            self.close_connection = True
+
+        def _check_origin(self):
+            origin = self.headers.get("Origin")
+            if not origin or origin != expected_origin:
+                return None
+            return origin
+
+        def _reject_disallowed(self):
+            origin = self._check_origin()
+            self._send_json(405, {"error": "Method not allowed."}, origin)
+
+        def do_GET(self):  # noqa: N802
+            self._reject_disallowed()
+
+        def do_PUT(self):  # noqa: N802
+            self._reject_disallowed()
+
+        def do_DELETE(self):  # noqa: N802
+            self._reject_disallowed()
+
+        def do_HEAD(self):  # noqa: N802
+            self.send_response(405)
+            self.send_header("Content-Length", "0")
+            self.send_header("Connection", "close")
+            self.end_headers()
+
+        def do_OPTIONS(self):  # noqa: N802
+            if urlsplit(self.path).path != CALLBACK_PATH:
+                self._send_json(404, {"error": "Callback route not found."})
+                return
+            origin = self._check_origin()
+            if not origin:
+                self._send_json(403, {"error": "Origin not permitted."})
+                return
+            if time.monotonic() >= deadline:
+                self._send_json(410, {"error": "Callback expired."}, origin)
+                return
+            self.send_response(204)
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Access-Control-Allow-Methods", "POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            self.send_header("Access-Control-Max-Age", "60")
+            self.send_header("Vary", "Origin")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", "0")
+            self.send_header("Connection", "close")
+            self.end_headers()
+
+        def do_POST(self):  # noqa: N802
+            parsed = urlsplit(self.path)
+            if parsed.path != CALLBACK_PATH or parsed.query:
+                self._drain_small_body()
+                self._send_json(404, {"error": "Callback route not found."})
+                return
+            origin = self._check_origin()
+            if not origin:
+                self._drain_small_body()
+                self._send_json(403, {"error": "Origin not permitted."})
+                return
+            if time.monotonic() >= deadline:
+                self._drain_small_body()
+                self._send_json(410, {"error": "Callback expired."}, origin)
+                return
+            with lock:
+                if state_holder["done"]:
+                    self._drain_small_body()
+                    self._send_json(409, {"error": "Callback already completed."}, origin)
+                    return
+
+            content_type = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+            if content_type != "application/json":
+                self._drain_small_body()
+                self._send_json(415, {"error": "JSON content type required."}, origin)
+                return
+            raw_length = self.headers.get("Content-Length")
+            try:
+                length = int(raw_length) if raw_length is not None else -1
+            except ValueError:
+                length = -1
+            if length <= 0:
+                self._send_json(400, {"error": "Valid Content-Length required."}, origin)
+                return
+            if length > MAX_CALLBACK_BYTES:
+                self._drain_small_body()
+                self._send_json(413, {"error": "Callback payload exceeds size limit."}, origin)
+                return
+            raw_body = self.rfile.read(length)
+            if len(raw_body) != length:
+                self._send_json(400, {"error": "Incomplete callback body."}, origin)
+                return
+            try:
+                payload = json.loads(raw_body.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError):
+                self._send_json(400, {"error": "Invalid JSON payload."}, origin)
+                return
+            if not isinstance(payload, dict):
+                self._send_json(400, {"error": "JSON object required."}, origin)
+                return
+
+            received_state = payload.get("state")
+            if not isinstance(received_state, str) or not hmac.compare_digest(received_state, expected_state):
+                self._send_json(403, {"error": "Invalid callback state."}, origin)
+                return
+            if payload.get("room") != expected_room or payload.get("player") != expected_team:
+                self._send_json(400, {"error": "Callback identity mismatch."}, origin)
+                return
+
+            if payload.get("cancelled") is True:
+                with lock:
+                    if state_holder["done"]:
+                        self._send_json(409, {"error": "Callback already completed."}, origin)
+                        return
+                    state_holder["done"] = True
+                    state_holder["cancelled"] = True
+                    done_event.set()
+                self._send_json(200, {"ok": True, "cancelled": True}, origin)
+                return
+
+            token = payload.get("teamToken")
+            if (
+                not isinstance(token, str)
+                or not token
+                or len(token) > MAX_TOKEN_LENGTH
+                or any(char.isspace() for char in token)
+            ):
+                self._send_json(400, {"error": "Valid team token required."}, origin)
+                return
+
+            with lock:
+                if state_holder["done"]:
+                    self._send_json(409, {"error": "Callback already completed."}, origin)
+                    return
+                if time.monotonic() >= deadline:
+                    self._send_json(410, {"error": "Callback expired."}, origin)
+                    return
+                state_holder["done"] = True
+                state_holder["token"] = token
+                done_event.set()
+            self._send_json(200, {"ok": True}, origin)
+
+    server = ThreadingHTTPServer(("127.0.0.1", port), CallbackHandler)
+    server.daemon_threads = True
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True)
+    thread.start()
+    return server, thread, done_event, state_holder, deadline
+
+
+def browser_login(server, expected_origin, room, team, *, callback_port=0, timeout=DEFAULT_LOGIN_TIMEOUT, open_browser=True):
+    state = secrets.token_urlsafe(32)
+    callback_server, thread, done_event, state_holder, deadline = start_callback_server(
+        expected_origin, room, team, state, port=callback_port, timeout=timeout,
+    )
+    actual_port = callback_server.server_address[1]
+    handoff_query = urlencode({
+        "room": room,
+        "team": team,
+        "callbackPort": actual_port,
+        "state": state,
+    })
+    handoff_url = f"{server}/?{handoff_query}"
+    try:
+        print(f"Waiting for browser authentication for {team} in room {room} on 127.0.0.1:{actual_port}...", flush=True)
+        if open_browser:
+            opened = webbrowser.open(handoff_url)
+            if not opened:
+                print(f"Open this URL in your browser to continue:\n{handoff_url}", flush=True)
+        else:
+            print(f"Open this URL in your browser to continue:\n{handoff_url}", flush=True)
+        remaining = max(0.0, deadline - time.monotonic())
+        if not done_event.wait(timeout=remaining):
+            raise ValueError("Browser authentication timed out.")
+        if state_holder["cancelled"]:
+            raise ValueError("Browser authentication was cancelled.")
+        token = state_holder["token"]
+        if not token:
+            raise ValueError("Browser authentication did not return a team token.")
+        return token
+    finally:
+        callback_server.shutdown()
+        callback_server.server_close()
+        thread.join(timeout=2.0)
+
+
+def login(args):
+    server, expected_origin = _validate_login_target(args.server, args.room, args.team)
     lobby = request(server, "/api/room", {"action": "get", "pin": args.room})
     if lobby["room"]["eventId"] != "ragtron":
         raise ValueError("That room is not running RAGtron.")
-    token = getpass.getpass("Team token: ") if args.resume else None
-    result = request(server, "/api/room", {
-        "action": "reconnect" if token else "join", "pin": args.room, "player": args.team, "teamToken": token,
-    })
-    save_session({"server": server, "room": args.room, "player": args.team, "teamToken": token or result["teamToken"]})
+    if args.resume:
+        token = getpass.getpass("Team token: ")
+        request(server, "/api/room", {
+            "action": "reconnect", "pin": args.room, "player": args.team, "teamToken": token,
+        })
+    else:
+        token = browser_login(
+            server,
+            expected_origin,
+            args.room,
+            args.team,
+            callback_port=getattr(args, "callback_port", 0),
+            timeout=getattr(args, "timeout", DEFAULT_LOGIN_TIMEOUT),
+            open_browser=not getattr(args, "no_browser", False),
+        )
+    save_session({"server": server, "room": args.room, "player": args.team, "teamToken": token})
     print(f"Signed in as {args.team} in room {args.room}.")
 
 
@@ -260,21 +527,52 @@ def r2_hint(args):
 def r2_status():
     result = r2_request("r2Receipt")
     print(f"Round 2: {result['roundStatus']}.")
-    if result["submission"]: print(f"Latest submission: {result['submission']['id']} ({result['submission']['status']}).")
+    submission = result.get("submission")
+    if submission:
+        print(f"Latest submission: {submission['id']} ({submission['status']}).")
+        bugs = submission.get("bugs")
+        if isinstance(bugs, dict):
+            for bug_id, passed in bugs.items():
+                print(f"  {bug_id}: {'pass' if passed else 'fail'}")
+    if result.get("score") is not None: print(f"Official score: {result['score']['points']:.2f}/20.")
 
 
 def r2_submit(args):
-    import mimetypes
-    boundary = "----arena" + uuid4().hex
     session = connection(); archive = Path("r2-submission.zip")
     if not archive.is_file(): raise ValueError("Create r2-submission.zip containing kit-manifest.json and pipeline/ first.")
-    fields = {"room":session["room"],"player":session["player"],"teamToken":session["teamToken"],"submissionId":str(uuid4()),"kind":args.kind}
-    body = b"".join([f"--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n".encode() for k,v in fields.items()])
-    body += f"--{boundary}\r\nContent-Disposition: form-data; name=\"archive\"; filename=\"r2-submission.zip\"\r\nContent-Type: application/zip\r\n\r\n".encode()+archive.read_bytes()+f"\r\n--{boundary}--\r\n".encode()
-    request_obj=Request(session["server"]+"/api/ragtron-r2",data=body,headers={"Content-Type":f"multipart/form-data; boundary={boundary}"})
+    archive_bytes = archive.read_bytes()
+    archive_sha256 = hashlib.sha256(archive_bytes).hexdigest()
+    pending = session.get("pendingR2Upload")
+    if (
+        isinstance(pending, dict)
+        and pending.get("kind") == args.kind
+        and pending.get("sha256") == archive_sha256
+        and isinstance(pending.get("id"), str)
+        and pending["id"]
+    ):
+        submission_id = pending["id"]
+    else:
+        submission_id = str(uuid4())
+        session["pendingR2Upload"] = {"kind": args.kind, "id": submission_id, "sha256": archive_sha256}
+        save_session(session)
+    boundary = "----arena" + uuid4().hex
+    fields = {"room": session["room"], "player": session["player"], "teamToken": session["teamToken"], "submissionId": submission_id, "kind": args.kind}
+    body = b"".join([f"--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n".encode() for k, v in fields.items()])
+    body += f"--{boundary}\r\nContent-Disposition: form-data; name=\"archive\"; filename=\"r2-submission.zip\"\r\nContent-Type: application/zip\r\n\r\n".encode() + archive_bytes + f"\r\n--{boundary}--".encode()
+    request_obj = Request(session["server"] + "/api/ragtron-r2", data=body, headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
     try:
-        with urlopen(request_obj,timeout=60) as response: result=json.load(response)
-    except HTTPError as error: raise ValueError(json.loads(error.read().decode()).get("error","Round 2 upload failed.")) from error
+        with urlopen(request_obj, timeout=60) as response:
+            result = json.load(response)
+    except HTTPError as error:
+        raw = error.read().decode(errors="replace")
+        try:
+            message = json.loads(raw).get("error", "Round 2 upload failed.")
+        except (ValueError, TypeError):
+            message = f"Round 2 upload failed (HTTP {error.code})."
+        raise ValueError(message) from error
+    session.pop("pendingR2Upload", None)
+    session["latestR2Upload"] = result["id"]
+    save_session(session)
     print(f"Round 2 {args.kind} {result['id']}: {result['status']}.")
 
 
@@ -300,6 +598,9 @@ def main():
     login_command.add_argument("--room", required=True)
     login_command.add_argument("--team", required=True)
     login_command.add_argument("--resume", action="store_true", help="use an existing team token")
+    login_command.add_argument("--callback-port", type=int, default=0, help="local loopback callback port (default: ephemeral)")
+    login_command.add_argument("--timeout", type=int, default=DEFAULT_LOGIN_TIMEOUT, help="seconds to wait for browser authentication")
+    login_command.add_argument("--no-browser", action="store_true", help="print the browser login URL instead of opening it automatically")
     commands.add_parser("doctor")
     for name in ("pull", "submit", "status"):
         commands.add_parser(name).add_argument("round", choices=["r1", "r2", "r3"])

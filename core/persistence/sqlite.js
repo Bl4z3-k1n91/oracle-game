@@ -35,6 +35,16 @@ database.exec(`
     PRIMARY KEY (room_pin, player_name),
     FOREIGN KEY (room_pin, player_name) REFERENCES game_players(room_pin, name) ON DELETE CASCADE
   );
+  CREATE TABLE IF NOT EXISTS team_recovery_tokens (
+    room_pin TEXT NOT NULL,
+    player_name TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    expires_at INTEGER NOT NULL,
+    used_at INTEGER,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (room_pin, player_name),
+    FOREIGN KEY (room_pin, player_name) REFERENCES game_players(room_pin, name) ON DELETE CASCADE
+  );
   CREATE TABLE IF NOT EXISTS game_progress (
     room_pin TEXT NOT NULL,
     player_name TEXT NOT NULL,
@@ -200,7 +210,20 @@ if (!roomColumns.includes("dataset_version")) {
 }
 
 const r2ArtifactColumns = database.prepare("PRAGMA table_info(ragtron_r2_artifacts)").all().map(column => column.name);
-for (const [name, definition] of [["lease_token", "TEXT"], ["lease_expires_at", "INTEGER"], ["attempt_count", "INTEGER NOT NULL DEFAULT 0"], ["failure_classification", "TEXT"]]) {
+for (const [name, definition] of [
+  ["lease_token", "TEXT"],
+  ["lease_expires_at", "INTEGER"],
+  ["attempt_count", "INTEGER NOT NULL DEFAULT 0"],
+  ["failure_classification", "TEXT"],
+  ["last_heartbeat_at", "INTEGER"],
+  ["next_retry_at", "INTEGER"],
+  ["variant_id", "TEXT"],
+  ["grader_version", "TEXT"],
+  ["scorer_version", "TEXT"],
+  ["sandbox_image_digest", "TEXT"],
+  ["eval_config_version", "TEXT"],
+  ["metrics", "TEXT"]
+]) {
   if (!r2ArtifactColumns.includes(name)) database.exec(`ALTER TABLE ragtron_r2_artifacts ADD COLUMN ${name} ${definition}`);
 }
 

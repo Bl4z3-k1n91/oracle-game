@@ -4,8 +4,10 @@ import { getEvent, listEvents } from "../../events/index.js";
 import "../../modules/datasets/index.js";
 import { getDataset } from "../../modules/datasets/dataset-registry.js";
 import { initialUnlockedStages, stageUnlockBlockReason } from "../stages/engine.js";
-import { digest, fail, issueToken, requireHost, requireMember, requireRoom, requireTeam, roomEvent, roomLifetimeMs, teamName } from "./access.js";
+import { digest, fail, issueToken, requireHost, requireMember, requireRoom, requireTeam, roomEvent, roomLifetimeMs, teamName, verifyTokenHash } from "./access.js";
 import { roomView } from "./view.js";
+
+export const recoveryTokenLifetimeMs = 10 * 60 * 1000;
 
 function allocatePin() {
   const exists = database.prepare("SELECT 1 FROM game_rooms WHERE pin = ?");
@@ -46,7 +48,7 @@ function join(room, name) {
   const result = database.prepare(`
     INSERT OR IGNORE INTO game_players (room_pin, name, joined_at) VALUES (?, ?, ?)
   `).run(room.pin, player, Date.now());
-  if (!result.changes) fail(409, "Team already joined. Resume in the original tab.");
+  if (!result.changes) fail(409, "Team already joined. Resume with your existing token or request host recovery.");
   const teamToken = issueToken();
   database.prepare(`
     INSERT INTO team_sessions (room_pin, player_name, token_hash) VALUES (?, ?, ?)
@@ -69,6 +71,59 @@ function unlock(room, stage, player = null) {
     INSERT INTO game_stage_unlocks (room_pin, stage, player_name, unlocked_at) VALUES (?, ?, ?, ?)
   `).run(room.pin, stage, player, Date.now());
   logActivity(room.pin, player, "stage_unlocked", { stage, eventId: room.event_id });
+}
+
+function issueRecovery(room, { hostToken, player }) {
+  requireHost(room, hostToken);
+  const member = teamName(player);
+  requireMember(room, member);
+  const recoveryToken = issueToken();
+  const now = Date.now();
+  const expiresAt = now + recoveryTokenLifetimeMs;
+  database.prepare(`
+    INSERT INTO team_recovery_tokens (room_pin, player_name, token_hash, expires_at, used_at, created_at)
+    VALUES (?, ?, ?, ?, NULL, ?)
+    ON CONFLICT(room_pin, player_name) DO UPDATE SET
+      token_hash = excluded.token_hash,
+      expires_at = excluded.expires_at,
+      used_at = NULL,
+      created_at = excluded.created_at
+  `).run(room.pin, member, digest(recoveryToken), expiresAt, now);
+  logActivity(room.pin, member, "team_recovery_issued", { actor: "host", expiresAt });
+  return { room: room.pin, player: member, recoveryToken, expiresAt };
+}
+
+function recoverTeam(room, { player, recoveryToken }) {
+  const member = teamName(player);
+  requireMember(room, member);
+  const row = database.prepare(`
+    SELECT token_hash, expires_at, used_at FROM team_recovery_tokens
+    WHERE room_pin = ? AND player_name = ?
+  `).get(room.pin, member);
+  verifyTokenHash(recoveryToken, row?.token_hash, {
+    missingMessage: "Recovery token required",
+    invalidMessage: "Invalid recovery token for this team"
+  });
+  if (row.used_at != null) fail(409, "Recovery token has already been used");
+  const now = Date.now();
+  if (row.expires_at <= now) fail(410, "Recovery token has expired");
+
+  const markUsed = database.prepare(`
+    UPDATE team_recovery_tokens SET used_at = ?
+    WHERE room_pin = ? AND player_name = ? AND token_hash = ? AND used_at IS NULL
+  `).run(now, room.pin, member, row.token_hash);
+  if (markUsed.changes !== 1) fail(409, "Recovery token has already been used");
+
+  const hadSession = !!database.prepare(
+    "SELECT 1 FROM team_sessions WHERE room_pin = ? AND player_name = ?"
+  ).get(room.pin, member);
+  const teamToken = issueToken();
+  database.prepare(`
+    INSERT INTO team_sessions (room_pin, player_name, token_hash) VALUES (?, ?, ?)
+    ON CONFLICT(room_pin, player_name) DO UPDATE SET token_hash = excluded.token_hash
+  `).run(room.pin, member, digest(teamToken));
+  logActivity(room.pin, member, "team_session_recovered", { rotatedExistingSession: hadSession });
+  return { room: roomView(room, { player: member }), player: member, teamToken };
 }
 
 function hostAction(room, { action, hostToken, stage, player }) {
@@ -111,6 +166,8 @@ export function roomAction(body) {
     const room = requireRoom(body.pin);
     switch (body.action) {
       case "join": return join(room, body.player);
+      case "issueRecovery": return issueRecovery(room, body);
+      case "recover": return recoverTeam(room, body);
       case "reconnect":
       case "saveProgress": return teamAction(room, body);
       case "start":
