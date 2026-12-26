@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>RAGtron | Team Console</title>
+  <link rel="stylesheet" href="/vendor/adminator/style.76ee5eee.css">
+  <link rel="stylesheet" href="/host-dashboard.css">
+  <link rel="stylesheet" href="/team.css">
+</head>
+<body>
+  <main class="content team-console">
+    <section class="hero">
+      <div class="hero-text"><span class="eyebrow">RAGTRON TEAM CONSOLE</span><h1 id="team-event-name" class="hero-title">Loading team room…</h1><p id="team-event-description" class="hero-sub"></p></div>
+      <div class="hero-actions"><a class="btn btn--ghost" href="/arena.py" download>Download ARENA CLI</a><a class="btn btn--ghost" href="/host.html">Host dashboard</a></div>
+    </section>
+    <section class="team-console-bar card"><div><span class="eyebrow">TEAM SESSION</span><strong id="team-identity">Connecting…</strong></div><div class="team-console-actions"><span id="team-connection" class="status-pill" role="status">Checking connection</span><button id="team-refresh" class="btn btn--ghost" type="button">Refresh</button></div></section>
+    <section id="team-message" class="card team-message" role="status" hidden></section>
+    <section id="team-rounds" class="team-round-grid" aria-label="RAGtron rounds"></section>
+    <section class="card team-cli-fallback"><div class="card-head"><div class="card-title-wrap"><span class="eyebrow">COMPATIBILITY FALLBACK</span><h2 class="card-title">Use ARENA from a terminal</h2></div></div><p>The browser console is primary. The original CLI remains available for local practice and recovery.</p><pre><code id="team-cli-command">python arena.py login --server "" --room ROOM_PIN --team TEAM_NAME --resume</code></pre><p class="team-muted">Keep downloaded <code>arena.py</code> in the directory where round starters should be created.</p></section>
+  </main>
+  <script src="/team.js"></script>
+</body>
+</html>

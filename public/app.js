@@ -252,11 +252,25 @@ form.addEventListener("submit", async event => {
           throw error;
         }
       }
-      document.querySelector("#ragtron-login-command").textContent =
-        `python arena.py login --server "${window.location.origin}" --room ${room.pin} --team ${player || "YOUR_TEAM"}`;
-      document.querySelector("#ragtron-resume-link").hidden = !(saved?.room === room.pin && saved.teamToken);
-      ragtronGuidance.hidden = false;
-      message.textContent = "This room uses the ARENA CLI.";
+      if (!player) {
+        message.textContent = "Enter a team name to join this room.";
+        form.elements.player.focus();
+        return;
+      }
+      message.textContent = "Joining the RAGtron team console…";
+      const resume = saved?.room === pin && saved.player === player && saved.teamToken;
+      const result = await requestRoom({
+        action: resume ? "reconnect" : "join",
+        pin,
+        player,
+        teamToken: resume || undefined
+      });
+      sessionStorage.setItem("competition-session", JSON.stringify({
+        room: result.room.pin,
+        player,
+        teamToken: result.teamToken || resume
+      }));
+      window.location.assign("/team.html");
       return;
     }
     if (cliHandoff) {

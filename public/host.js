@@ -18,6 +18,11 @@ const roundCommands = [
   { id: "r3-publish", stage: "r3", action: "r3Publish" },
   { id: "r4-unlock", stage: "r4", roomAction: "unlock" },
 ];
+const prepareCommands = [
+  { id: "r1-prepare", round: "r1" },
+  { id: "r2-prepare", round: "r2" },
+  { id: "r3-prepare", round: "r3" },
+];
 let roundActionInProgress = false;
 const storageKey = "competition-host-session";
 
@@ -51,6 +56,7 @@ const roundStatus = {
 function updateRoundControls(room, boards) {
   const [r1, r2, r3] = boards;
   const enabled = {
+    "r1-prepare": true,
     "r1-start": r1?.ready && r1.status === "waiting",
     "ragtron-finish": r1?.status === "open",
     "r2-unlock": r1?.status === "published" && r2?.status === "waiting" && !room.stageUnlocks.global.includes("r2"),
@@ -60,12 +66,33 @@ function updateRoundControls(room, boards) {
     "r3-finish": r3?.status === "open",
     "r3-publish": r3?.status === "ready",
     "r4-unlock": !room.stageUnlockBlocks?.r4 && !room.stageUnlocks.global.includes("r4"),
+    "r2-prepare": true,
+    "r3-prepare": true,
   };
-  for (const { id } of roundCommands) {
+  for (const { id } of [...roundCommands, ...prepareCommands]) {
     document.getElementById(id).disabled = roundActionInProgress || !enabled[id];
   }
   const active = [r1, r2, r3].some(board => ["open", "closing", "checking"].includes(board?.status));
   closeButton.disabled = roundActionInProgress || !r1 || active;
+}
+
+for (const { id, round } of prepareCommands) {
+  document.getElementById(id).addEventListener("click", async event => {
+    if (!currentRoom || roundActionInProgress) return;
+    const pin = currentRoom.pin;
+    roundActionInProgress = true;
+    event.currentTarget.disabled = true;
+    message.textContent = `Preparing Round ${round.slice(1)}…`;
+    try {
+      const result = await api("/api/ragtron", { action: "prepare", round, room: pin, hostToken: hostSession.hostToken });
+      message.textContent = result.message;
+    } catch (error) {
+      message.textContent = error.message;
+    } finally {
+      roundActionInProgress = false;
+      if (currentRoom?.pin === pin) await refreshRoom();
+    }
+  });
 }
 
 function renderRoundFour(room) {
