@@ -92,6 +92,20 @@ Participants can complete **Round 3 (Hallucination Court)** and **Round 4 (Red v
 - **Local Manual Testing (Chrome + Real Docker):** [docs/R3_R4_LOCAL_SETUP.md](docs/R3_R4_LOCAL_SETUP.md), [docs/R3_NO_CODE_MANUAL_TESTING.md](docs/R3_NO_CODE_MANUAL_TESTING.md), [docs/R4_NO_CODE_MANUAL_TESTING.md](docs/R4_NO_CODE_MANUAL_TESTING.md)
 - **Guides & Audits:** See [docs/R3_NO_CODE_USER_GUIDE.md](docs/R3_NO_CODE_USER_GUIDE.md), [docs/R4_NO_CODE_USER_GUIDE.md](docs/R4_NO_CODE_USER_GUIDE.md), [docs/R3_R4_HOST_RUNBOOK.md](docs/R3_R4_HOST_RUNBOOK.md), [docs/RAGTRON_RELEASE_READINESS.md](docs/RAGTRON_RELEASE_READINESS.md), [docs/RAGTRON_DECISIONS_REQUIRED.md](docs/RAGTRON_DECISIONS_REQUIRED.md), and [docs/RAGTRON_PRODUCTION_DEPLOYMENT.md](docs/RAGTRON_PRODUCTION_DEPLOYMENT.md).
 
+### Full Four-Round Fixture Rehearsal
+
+For a local end-to-end rehearsal, start Docker Desktop with Linux containers, then run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\start-full-gameplay-demo.ps1
+```
+
+The launcher prepares isolated kits and a fresh SQLite database, builds any missing R2/R3/R4
+grader images, and starts the server. Create a RAGtron room at `/host.html`, prepare/start rounds
+from the host dashboard, then join at `/` and follow the Team Console into the R3/R4 workspace.
+This uses synthetic fixtures and the public R2 smoke suite; it is for rehearsal only, never official
+competition scoring. Add `-BuildImages` to rebuild all local grader images.
+
 ### Round 4 guard practice and grading (CLI fallback)
 
 On the server, prepare the kit with `python -m ragtron.prepare --round r4`.

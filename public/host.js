@@ -20,6 +20,11 @@ const roundCommands = [
   { id: "r4-finish", stage: "r4", action: "finish", confirmation: "Close Round 4 guard submissions?" },
   { id: "r4-publish", stage: "r4", action: "publish" },
 ];
+const prepareCommands = [
+  { id: "r1-prepare", round: "r1" },
+  { id: "r2-prepare", round: "r2" },
+  { id: "r3-prepare", round: "r3" },
+];
 let roundActionInProgress = false;
 const storageKey = "competition-host-session";
 
@@ -53,6 +58,7 @@ const roundStatus = {
 function updateRoundControls(room, boards) {
   const [r1, r2, r3, r4] = boards;
   const enabled = {
+    "r1-prepare": true,
     "r1-start": r1?.ready && r1.status === "waiting",
     "ragtron-finish": r1?.status === "open",
     "r2-unlock": r1?.status === "published" && r2?.status === "waiting" && !room.stageUnlocks.global.includes("r2"),
@@ -64,8 +70,10 @@ function updateRoundControls(room, boards) {
     "r4-unlock": !room.stageUnlockBlocks?.r4 && !room.stageUnlocks.global.includes("r4"),
     "r4-finish": r4?.status === "open",
     "r4-publish": r4?.status === "ready",
+    "r2-prepare": true,
+    "r3-prepare": true,
   };
-  for (const { id } of roundCommands) {
+  for (const { id } of [...roundCommands, ...prepareCommands]) {
     document.getElementById(id).disabled = roundActionInProgress || !enabled[id];
   }
   const active = [r1, r2, r3, r4].some(board => ["open", "closing", "checking"].includes(board?.status));
@@ -109,6 +117,25 @@ function renderRoundFour(room, board) {
   } else if (review) {
     review.hidden = true;
   }
+}
+
+for (const { id, round } of prepareCommands) {
+  document.getElementById(id).addEventListener("click", async event => {
+    if (!currentRoom || roundActionInProgress) return;
+    const pin = currentRoom.pin;
+    roundActionInProgress = true;
+    event.currentTarget.disabled = true;
+    message.textContent = `Preparing Round ${round.slice(1)}…`;
+    try {
+      const result = await api("/api/ragtron", { action: "prepare", round, room: pin, hostToken: hostSession.hostToken });
+      message.textContent = result.message;
+    } catch (error) {
+      message.textContent = error.message;
+    } finally {
+      roundActionInProgress = false;
+      if (currentRoom?.pin === pin) await refreshRoom();
+    }
+  });
 }
 
 async function refreshRagtronRounds(room) {

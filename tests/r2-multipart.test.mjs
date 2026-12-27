@@ -7,6 +7,8 @@ const valid = Buffer.from("--arena\r\nContent-Disposition: form-data; name=\"roo
 const rejects = (body, contentType = type, status = 400) => assert.throws(() => parseMultipart(body, contentType), error => error.status === status);
 
 test("bounded multipart parser accepts one archive and fields", () => { const result = parseMultipart(valid, type); assert.equal(result.fields.room, "123456"); assert.equal(result.archive.toString(), "zip"); });
+test("bounded multipart parser accepts browser closing CRLF and arbitrary safe ZIP names", () => { const body = Buffer.concat([Buffer.from(valid.toString().replace("submission.zip", "fixed-four-r2.zip")), Buffer.from("\r\n")]); const result = parseMultipart(body, type); assert.equal(result.archive.toString(), "zip"); });
+test("bounded multipart parser rejects bytes after the closing boundary trailer", () => { rejects(Buffer.concat([valid, Buffer.from("\r\nX")])); });
 test("bounded multipart parser rejects missing boundary", () => rejects(valid, "multipart/form-data"));
 test("bounded multipart parser rejects truncated and malformed bodies", () => { rejects(valid.subarray(0, -5)); rejects(Buffer.from("--arena\r\nbad")); });
 test("bounded multipart parser rejects oversized bodies", () => rejects(Buffer.alloc(1088 * 1024 + 1), type, 413));

@@ -278,7 +278,7 @@ form.addEventListener("submit", async event => {
               player: teamName,
               teamToken: joined.teamToken || reuse,
             }));
-            window.location.assign("/ragtron-workspace.html");
+            window.location.assign("/team.html");
           } catch (err) {
             message.textContent = /already joined/i.test(err.message)
               ? "This team already exists. Open the workspace to reconnect with your token or a host recovery token."
@@ -288,7 +288,7 @@ form.addEventListener("submit", async event => {
         };
       }
       ragtronGuidance.hidden = false;
-      message.textContent = "Choose the browser workspace (R3/R4) or ARENA CLI (R1/R2).";
+      message.textContent = "Choose the RAGtron Team Console or use the ARENA CLI.";
       return;
     }
     if (cliHandoff) {

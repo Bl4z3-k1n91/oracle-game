@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { database, logActivity, transaction } from "../../db/sqlite.js";
 import { fail, requireHost, requireRoom, requireTeam, roomEvent } from "../../core/rooms/access.js";
 import { ragtronEvent } from "./definition.js";
+import { runArenaPython } from "./python.js";
 
 const eventId = ragtronEvent.id;
 const stageId = "r1";
@@ -190,6 +191,27 @@ export function roundAction({ action, room: pin, player, teamToken, hostToken, s
     }
     return board;
   });
+}
+
+export async function practiceRound({ room: pin, player, teamToken, config }) {
+  const room = requireRoom(pin);
+  requireTeam(room, player, teamToken);
+  roundStage(room);
+  const directory = requireKit();
+  const normalized = JSON.parse(validateConfig(config));
+  try {
+    const output = await runArenaPython("ragtron.practice", JSON.stringify(normalized), ["--data", directory]);
+    const result = JSON.parse(output.toString("utf8"));
+    if (!Number.isInteger(result.hits) || !Number.isInteger(result.total) || result.total !== 40 ||
+        result.hits < 0 || result.hits > result.total) {
+      fail(503, "Round 1 practice returned an invalid result.");
+    }
+    return { ...result, recall: result.hits / result.total };
+  } catch (error) {
+    if (error.status) throw error;
+    console.error("RAGtron Round 1 practice failed", error);
+    fail(503, "Round 1 practice is temporarily unavailable.");
+  }
 }
 
 export function advanceDueRounds() {
