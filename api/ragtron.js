@@ -3,6 +3,7 @@ import { roundAction } from "../events/ragtron/round-one.js";
 import { r2Action } from "../events/ragtron/r2/round-two.js";
 import { r3Action, r3Board } from "../events/ragtron/round-three.js";
 import { roundTwoAction } from "../events/ragtron/round-two.js";
+import { roundFourAction } from "../events/ragtron/round-four.js";
 
 export default async function handler(req, res) {
   if (req.method !== "POST") return json(res, 405, { error: "POST required" });
@@ -15,6 +16,7 @@ export default async function handler(req, res) {
     if (action.startsWith("r2")) result = r2Action(body);
     else if (round === "r2") result = await roundTwoAction(body);
     else if (round === "r3") result = action === "r3Board" ? r3Board(body) : r3Action(body);
+    else if (round === "r4") result = roundFourAction(body);
     else if (round === "r1") result = roundAction(body);
     else return json(res, 400, { error: "Unknown RAGtron round." });
     if (Buffer.isBuffer(result)) {

@@ -116,16 +116,22 @@ def prepare(output):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--round", choices=("r1", "r3"), default="r1")
-    parser.add_argument("--output", type=Path, default=ROOT / "data" / "private" / "ragtron" / "r1")
+    parser.add_argument("--round", choices=("r1", "r3", "r4"), default="r1")
+    parser.add_argument("--output", type=Path)
     args = parser.parse_args()
+    output = args.output or ROOT / "data" / "private" / "ragtron" / args.round
+    if args.round == "r4":
+        from .r4.starter import prepare as prepare_r4
+        prepare_r4(output)
+        print(f"RAGtron Round 4 kit ready at {output}")
+        return
     if args.round == "r3":
         from .r3.starter import prepare as prepare_r3
-        prepare_r3(args.output)
-        print(f"RAGtron Round 3 kit ready at {args.output}")
+        prepare_r3(output)
+        print(f"RAGtron Round 3 kit ready at {output}")
         return
-    prepare(args.output)
-    print(f"RAGtron Round 1 kit ready at {args.output}")
+    prepare(output)
+    print(f"RAGtron Round 1 kit ready at {output}")
 
 
 if __name__ == "__main__":

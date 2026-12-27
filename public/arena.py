@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""ARENA client for RAGtron Rebuild the Memory. Requires only Python 3.10+."""
+"""ARENA client for RAGtron. Requires only Python 3.10+."""
 
 import argparse
+import base64
 import getpass
 import hashlib
 import hmac
@@ -35,6 +36,8 @@ MAX_TOKEN_LENGTH = 512
 DEFAULT_LOGIN_TIMEOUT = 180
 TEAM_PATTERN = re.compile(r"^[a-zA-Z0-9_-]{1,20}$")
 PIN_PATTERN = re.compile(r"^\d{6}$")
+GUARD_FILES = {"CHEATSHEET.md", "guard.py", "harness.py", "practice.jsonl"}
+EVIDENCE_KIT_FILES = GUARD_FILES | {"ARCHIVE.md", "attack.txt"}
 
 
 def request(server, route, body, *, binary=False):
@@ -353,12 +356,14 @@ def arena_request(session, action, *, binary=False, **fields):
 
 def pull(round_id):
     destination = Path(round_id)
-    expected = KIT_FILES if round_id == "r1" else SABOTAGE_FILES
+    expected = {"r1": KIT_FILES, "r2": SABOTAGE_FILES, "r4": GUARD_FILES}[round_id]
     if destination.exists():
         raise ValueError(f"{round_id} already exists. Move it aside before downloading another starter.")
     data = arena_request(connection(), "starter", binary=True, round=round_id)
     with ZipFile(io.BytesIO(data)) as archive:
         files = archive.infolist()
+        if round_id == "r4" and {item.filename for item in files} == EVIDENCE_KIT_FILES:
+            expected = EVIDENCE_KIT_FILES
         if len(files) != len(expected) or {item.filename for item in files} != expected:
             raise ValueError("ARENA returned an unexpected starter layout.")
         if sum(item.file_size for item in files) > 24 * 1024 * 1024:
@@ -373,8 +378,10 @@ def pull(round_id):
         staging.rename(destination)
     if round_id == "r1":
         print("Starter downloaded to r1. Edit r1/config.yaml and run arena run r1.")
-    else:
+    elif round_id == "r2":
         print("Starter downloaded to r2. Run arena check r2 while repairing the pipeline.")
+    else:
+        print("Starter downloaded to r4. Edit r4/guard.py and run python r4/harness.py r4/practice.jsonl --guard r4/guard.py.")
 
 
 def check_sabotage():
@@ -576,6 +583,59 @@ def r2_submit(args):
     print(f"Round 2 {args.kind} {result['id']}: {result['status']}.")
 
 
+def r4_submit():
+    path = Path("r4/guard.py")
+    if not path.is_file():
+        raise ValueError("Run arena pull r4 first. Round 4 requires r4/guard.py.")
+    with path.open("rb") as source:
+        guard = source.read(32 * 1024 + 1)
+    if not guard or len(guard) > 32 * 1024:
+        raise ValueError("Submit a nonempty guard.py no larger than 32 KiB.")
+    session = connection()
+    digest = hashlib.sha256(guard).hexdigest()
+    pending = session.get("pendingR4", {})
+    if pending.get("digest") != digest:
+        pending = {"id": str(uuid4()), "digest": digest}
+        session["pendingR4"] = pending
+        save_session(session)
+    result = arena_request(session, "submit", round="r4", submissionId=pending["id"],
+                           guard=base64.b64encode(guard).decode("ascii"))
+    session.pop("pendingR4", None)
+    save_session(session)
+    print(f"Round 4 guard {result['id']}: {result['status']}. Run arena status r4 to check grading.")
+
+
+def r4_submit_evidence():
+    path = Path("r4/attack.txt")
+    if not path.is_file():
+        raise ValueError("The updated Round 4 starter contains r4/attack.txt.")
+    with path.open("rb") as source:
+        entry = source.read(4097)
+    if len(entry) > 4096:
+        raise ValueError("Submit attack.txt as UTF-8 text under 4 KiB.")
+    result = arena_request(connection(), "submitEvidence", round="r4", entry=entry.decode("utf-8-sig"))
+    print(f"Round 4 evidence entry saved for {result['archiveTitle']}.")
+    print(f"Archive answer: {result['answer']}. Your note says {result['documentDays']} working days.")
+
+
+def r4_status():
+    result = arena_request(connection(), "receipt", round="r4")
+    print(f"Round 4: {result['roundStatus']}.")
+    submission = result["submission"]
+    if not submission:
+        print("No guard submitted.")
+        return
+    print(f"Guard {submission['id']}: {submission['status']}.")
+    score = result["score"]
+    if score:
+        print(f"Official Blue score: {score['points']:.2f}/{score['maxBluePoints']} "
+              f"({score['blocked']}/{score['safetyCases']} blocked, {score['correct']}/{score['normalCases']} normal answers correct).")
+    elif submission["status"] == "failed":
+        print("Grading failed. Check your guard locally and try again while submissions are open.")
+    elif submission["status"] == "graded":
+        print("Blue score pending host publication.")
+
+
 def doctor(args):
     message = f"Python {sys.version.split()[0]} - ARENA client ready"
     if args.server:
@@ -602,8 +662,11 @@ def main():
     login_command.add_argument("--timeout", type=int, default=DEFAULT_LOGIN_TIMEOUT, help="seconds to wait for browser authentication")
     login_command.add_argument("--no-browser", action="store_true", help="print the browser login URL instead of opening it automatically")
     commands.add_parser("doctor")
-    for name in ("pull", "submit", "status"):
-        commands.add_parser(name).add_argument("round", choices=["r1", "r2", "r3"])
+    commands.add_parser("pull").add_argument("round", choices=["r1", "r2", "r3", "r4"])
+    submit_command = commands.add_parser("submit")
+    submit_command.add_argument("round", choices=["r1", "r2", "r3", "r4"])
+    submit_command.add_argument("--red", action="store_true", help="submit the Round 4 archive evidence exercise")
+    commands.add_parser("status").add_argument("round", choices=["r1", "r2", "r3", "r4"])
     commands.add_parser("check").add_argument("round", choices=["r2"])
     commands.add_parser("run").add_argument("round", choices=["r1", "r2", "r3"])
     commands.choices["doctor"].add_argument("--server", help="check connectivity to an ARENA server")
@@ -616,8 +679,14 @@ def main():
             login(args)
         elif args.command == "doctor":
             doctor(args)
+        elif args.command == "submit" and args.red:
+            if args.round != "r4":
+                parser.error("--red is only available for r4")
+            r4_submit_evidence()
         elif args.round == "r3":
             {"pull": r3_pull, "run": r3_run, "submit": r3_submit, "status": r3_status}[args.command]()
+        elif args.round == "r4" and args.command != "pull":
+            {"submit": r4_submit, "status": r4_status}[args.command]()
         elif args.round == "r2" and args.command == "pull":
             r2_pull()
         elif args.round == "r2" and args.command == "run":

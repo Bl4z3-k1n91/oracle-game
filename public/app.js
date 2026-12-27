@@ -255,8 +255,40 @@ form.addEventListener("submit", async event => {
       document.querySelector("#ragtron-login-command").textContent =
         `python arena.py login --server "${window.location.origin}" --room ${room.pin} --team ${player || "YOUR_TEAM"}`;
       document.querySelector("#ragtron-resume-link").hidden = !(saved?.room === room.pin && saved.teamToken);
+      const openWsBtn = document.querySelector("#ragtron-open-workspace");
+      if (openWsBtn) {
+        openWsBtn.onclick = async () => {
+          const teamName = (form.elements.player.value || "").trim();
+          if (!teamName) {
+            message.textContent = "Enter your team name first, then open the Browser Workspace.";
+            form.elements.player.focus();
+            return;
+          }
+          openWsBtn.disabled = true;
+          try {
+            const reuse = saved?.room === room.pin && saved.player === teamName && saved.teamToken;
+            const joined = await requestRoom({
+              action: reuse ? "reconnect" : "join",
+              pin: room.pin,
+              player: teamName,
+              teamToken: reuse || undefined,
+            });
+            sessionStorage.setItem("competition-session", JSON.stringify({
+              room: room.pin,
+              player: teamName,
+              teamToken: joined.teamToken || reuse,
+            }));
+            window.location.assign("/ragtron-workspace.html");
+          } catch (err) {
+            message.textContent = /already joined/i.test(err.message)
+              ? "This team already exists. Open the workspace to reconnect with your token or a host recovery token."
+              : err.message;
+            openWsBtn.disabled = false;
+          }
+        };
+      }
       ragtronGuidance.hidden = false;
-      message.textContent = "This room uses the ARENA CLI.";
+      message.textContent = "Choose the browser workspace (R3/R4) or ARENA CLI (R1/R2).";
       return;
     }
     if (cliHandoff) {
