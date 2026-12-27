@@ -345,6 +345,28 @@ try {
   await delay(250);
   assert.match(await cdp.eval(`document.getElementById("ws-content").textContent`), /12\.00 \/ 12/);
 
+  // Verify Sign out button clears session safely without erasing local drafts
+  await cdp.eval(`document.getElementById("ws-signout").click()`);
+  await delay(250);
+  assert.equal(await cdp.eval(`sessionStorage.getItem("competition-session")`), null);
+  assert.equal(await cdp.eval(`document.getElementById("ws-login-card").hidden`), false);
+
+  // Verify Host Dashboard UI renders R3 progress, R4 Blue progress, and R4 Red evidence review!
+  await cdp.send("Page.navigate", { url: `${base}/host.html` });
+  await delay(500);
+  await cdp.eval(`sessionStorage.setItem("competition-host-session", ${JSON.stringify(JSON.stringify({ pin, hostToken }))}); location.reload();`);
+  await delay(1200);
+  const hostR3 = await cdp.eval(`document.getElementById("r3-team-progress").textContent`);
+  const hostR4Status = await cdp.eval(`document.getElementById("r4-status").textContent`);
+  const hostR4Progress = await cdp.eval(`document.getElementById("r4-team-progress").textContent`);
+  const hostR4Evidence = await cdp.eval(`document.getElementById("r4-evidence-review").textContent`);
+  assert.match(hostR3, /Team-Baseline/);
+  assert.match(hostR4Status, /Blue scores published/);
+  assert.match(hostR4Progress, /Team-Baseline/);
+  assert.match(hostR4Evidence, /awaiting_official_rubric/);
+  assert.match(hostR4Evidence, /14 days/);
+  console.log("HOST_UI_VERIFIED:", JSON.stringify({ hostR4Status, hasRedReview: true, hasSignout: true }));
+
   // Confirm Docker events captured all 4 container lifecycles (2 R3 + 2 R4) and zero leftover containers
   const untilIso = new Date().toISOString();
   const eventsRaw = execFileSync("docker", [

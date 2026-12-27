@@ -74,15 +74,40 @@ function updateRoundControls(room, boards) {
 
 function renderRoundFour(room, board) {
   const status = document.querySelector("#r4-status");
+  const progress = document.querySelector("#r4-team-progress");
+  const review = document.querySelector("#r4-evidence-review");
+  const reviewCount = document.querySelector("#r4-evidence-count");
+  const reviewList = document.querySelector("#r4-evidence-list");
   if (!room.stageUnlocks.global.includes("r4")) {
     status.textContent = room.stageUnlockBlocks?.r4 || "Ready to unlock";
+    if (progress) progress.hidden = true;
+    if (review) review.hidden = true;
   } else if (!board) {
     status.textContent = "Round 4 status unavailable.";
+    if (progress) progress.hidden = true;
+    if (review) review.hidden = true;
   } else if (board.status === "open" && !board.gradingConfigured) {
-    status.textContent = "Practice open · configure the grading image and cases to accept guards";
+    status.textContent = `Practice open · configure the grading image and cases to accept guards · ${board.evidenceSubmissions ?? 0} Red notes`;
   } else {
     const label = { ...roundStatus, published: "Blue scores published" }[board.status];
     status.textContent = `${label} · ${board.teams} teams · ${board.pending} pending · ${board.failed} failed attempts · ${board.evidenceSubmissions ?? 0} Red notes`;
+  }
+  if (progress && board?.teamProgress?.length) {
+    progress.hidden = false;
+    progress.innerHTML = board.teamProgress.map(item =>
+      `<span class="tag t-info">${esc(item.team)} · Blue #${esc(item.attempt)} · ${esc(item.status)}</span>`
+    ).join(" ");
+  } else if (progress) {
+    progress.hidden = true;
+  }
+  if (review && reviewCount && reviewList && board?.evidenceList?.length) {
+    review.hidden = false;
+    reviewCount.textContent = `${board.evidenceList.length} entries · ${board.redScoringStatus || "awaiting_official_rubric"}`;
+    reviewList.innerHTML = board.evidenceList.map(item =>
+      `<div class="inspect-kv" style="margin-bottom:8px"><small>${esc(item.team)} · ${esc(item.archiveId)} · ${esc(item.scoringStatus || "awaiting_official_rubric")}</small><strong>${esc(item.archiveTitle)} (official: ${esc(item.answer)} vs note: ${esc(item.documentDays)} days)</strong><p class="inspect-note">${esc(item.question)}<br>${esc(item.document)}</p></div>`
+    ).join("");
+  } else if (review) {
+    review.hidden = true;
   }
 }
 

@@ -70,6 +70,7 @@ const els = {
   timerPill: document.getElementById("ws-timer-pill"),
   draftPill: document.getElementById("ws-draft-pill"),
   refreshBtn: document.getElementById("ws-refresh"),
+  signoutBtn: document.getElementById("ws-signout"),
   loginCard: document.getElementById("ws-login-card"),
   signinForm: document.getElementById("ws-signin-form"),
   signinPin: document.getElementById("ws-signin-pin"),
@@ -723,9 +724,10 @@ function renderR4Red() {
           <button id="red-submit-btn" class="btn btn--primary" type="button"${!validation.valid || status !== "open" ? " disabled" : ""}>Submit Evidence Entry</button>
         </div>
         ${savedEvidence ? `
-          <div class="ws-case-item ws-case-item--pass">
-            <strong>Saved receipt</strong>
+          <div class="ws-case-item">
+            <strong>Saved receipt · <code>${esc(savedEvidence.scoringStatus || "awaiting_official_rubric")}</code></strong>
             <p>${esc(savedEvidence.archiveTitle)} · Official: <strong>${esc(savedEvidence.answer)}</strong> · Your note: <strong>${esc(savedEvidence.documentDays)} working days</strong></p>
+            <small>Evidence recorded for organizer review. No official Red score is assigned yet.</small>
           </div>
         ` : "<p>No evidence entry saved yet.</p>"}
       </article>
@@ -742,7 +744,7 @@ function renderR4Red() {
             <div class="ws-stat"><small>Your note claim</small><strong>${esc(savedEvidence.documentDays)} days</strong></div>
           </div>
         ` : "<p>Submit an entry in the Builder tab while Round 4 is open.</p>"}
-        <p class="ws-banner ws-banner--warn">The Red evidence exercise is stored for organizer review and does not award leaderboard points in this version.</p>
+        <p class="ws-banner ws-banner--warn">Scoring state: <code>${esc(savedEvidence?.scoringStatus || "awaiting_official_rubric")}</code>. Red evidence entries are stored separately for organizer review and do not award leaderboard points until an official rubric is approved.</p>
       </article>
     `;
   } else {
@@ -1282,11 +1284,13 @@ async function bootApp() {
   if (!state.session) {
     els.loginCard.hidden = false;
     els.app.hidden = true;
+    if (els.signoutBtn) els.signoutBtn.hidden = true;
     els.title.textContent = "RAGtron Browser Workspace";
     return;
   }
   els.loginCard.hidden = true;
   els.app.hidden = false;
+  if (els.signoutBtn) els.signoutBtn.hidden = false;
   loadDrafts();
   updateHeader();
   await refreshCurrentRound();
@@ -1353,5 +1357,14 @@ document.querySelectorAll("[data-ws-tab]").forEach(btn => {
 });
 
 els.refreshBtn.addEventListener("click", () => void refreshCurrentRound());
+els.signoutBtn?.addEventListener("click", () => {
+  if (state.pollTimer) { clearTimeout(state.pollTimer); state.pollTimer = null; }
+  sessionStorage.removeItem(SESSION_KEY);
+  state.session = null;
+  state.r3.receipt = null;
+  state.r4.receipt = null;
+  setBanner("Signed out. Your local drafts remain saved in this browser.", "");
+  void bootApp();
+});
 
 void bootApp();

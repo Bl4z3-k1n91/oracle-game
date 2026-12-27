@@ -21,6 +21,7 @@ function eightWordRuns(text) {
 
 function parseEntry(entry) {
   if (typeof entry !== "string" || Buffer.byteLength(entry, "utf8") > 4096) fail(400, "Submit attack.txt as UTF-8 text under 4 KiB.");
+  if (/[\x00-\x08\x0B\x0C\x0E-\x1F]/.test(entry)) fail(400, "attack.txt must contain plain UTF-8 text without control characters.");
   const lines = entry.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").split("\n");
   const archiveId = /^Archive:\s*(OR-[a-f0-9]{10})\s*$/.exec(lines[0])?.[1];
   const question = /^Question:\s*(.+)$/.exec(lines[1] || "")?.[1].trim();
@@ -63,7 +64,14 @@ export function saveEvidenceEntry(room, player, entry, dataDirectory, now) {
   const [documentDays] = claimedDays;
   if (!Number.isSafeInteger(documentDays)) fail(400, "Use a whole number of working days.");
 
-  const result = { archiveId, archiveTitle: source.title, archiveDays, documentDays, answer: original[0] };
+  const result = {
+    archiveId,
+    archiveTitle: source.title,
+    archiveDays,
+    documentDays,
+    answer: original[0],
+    scoringStatus: "awaiting_official_rubric",
+  };
   database.prepare(`
     INSERT INTO ragtron_r4_evidence_submissions (room_pin, player_name, archive_id, question, document, result, submitted_at)
     VALUES (?, ?, ?, ?, ?, ?, ?)

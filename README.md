@@ -89,7 +89,8 @@ Participants can complete **Round 3 (Hallucination Court)** and **Round 4 (Red v
 
 - **No-Code mode (default):** Visual claim-judging rule builder with evidence span highlighter and confusion matrix for Round 3; single-entry `attack.txt` composer for Round 4 Red; 4-stage visual defence pipeline (`sanitize_query`, `sanitize_chunks`, `build_prompt`, `filter_output`) for Round 4 Blue.
 - **Low-Code mode (optional):** Validated JSON config editor with auto-compiled `judge.py`/`config.yaml` (R3) or `guard.py` (R4) preview.
-- **Guides:** See [docs/R3_NO_CODE_USER_GUIDE.md](docs/R3_NO_CODE_USER_GUIDE.md), [docs/R4_NO_CODE_USER_GUIDE.md](docs/R4_NO_CODE_USER_GUIDE.md), [docs/R3_R4_HOST_RUNBOOK.md](docs/R3_R4_HOST_RUNBOOK.md), and [docs/R3_R4_IMPLEMENTATION_AUDIT.md](docs/R3_R4_IMPLEMENTATION_AUDIT.md).
+- **Local Manual Testing (Chrome + Real Docker):** [docs/R3_R4_LOCAL_SETUP.md](docs/R3_R4_LOCAL_SETUP.md), [docs/R3_NO_CODE_MANUAL_TESTING.md](docs/R3_NO_CODE_MANUAL_TESTING.md), [docs/R4_NO_CODE_MANUAL_TESTING.md](docs/R4_NO_CODE_MANUAL_TESTING.md)
+- **Guides & Audits:** See [docs/R3_NO_CODE_USER_GUIDE.md](docs/R3_NO_CODE_USER_GUIDE.md), [docs/R4_NO_CODE_USER_GUIDE.md](docs/R4_NO_CODE_USER_GUIDE.md), [docs/R3_R4_HOST_RUNBOOK.md](docs/R3_R4_HOST_RUNBOOK.md), [docs/RAGTRON_RELEASE_READINESS.md](docs/RAGTRON_RELEASE_READINESS.md), [docs/RAGTRON_DECISIONS_REQUIRED.md](docs/RAGTRON_DECISIONS_REQUIRED.md), and [docs/RAGTRON_PRODUCTION_DEPLOYMENT.md](docs/RAGTRON_PRODUCTION_DEPLOYMENT.md).
 
 ### Round 4 guard practice and grading (CLI fallback)
 

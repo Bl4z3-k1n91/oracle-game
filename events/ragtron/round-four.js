@@ -175,6 +175,7 @@ function receipt(room, player, state) {
       question: evidenceRow.question,
       document: evidenceRow.document,
       submittedAt: evidenceRow.submitted_at,
+      scoringStatus: "awaiting_official_rubric",
       ...JSON.parse(evidenceRow.result),
     } : null,
     score: row ? { ...JSON.parse(row.payload), points: row.points } : null,
@@ -188,10 +189,35 @@ function hostBoard(room, state) {
       COUNT(CASE WHEN status = 'failed' THEN 1 END) AS failed
     FROM competition_submissions WHERE room_pin = ? AND stage_id = 'r4'
   `).get(room.pin);
-  const evidenceSubmissions = database.prepare(
-    "SELECT COUNT(*) AS count FROM ragtron_r4_evidence_submissions WHERE room_pin = ?"
-  ).get(room.pin).count;
-  return { ...state, ...jobs, evidenceSubmissions, gradingConfigured: gradingReady() };
+  const evidenceRows = database.prepare(`
+    SELECT player_name AS team, archive_id AS archiveId, question, document, result, submitted_at AS submittedAt
+    FROM ragtron_r4_evidence_submissions WHERE room_pin = ? ORDER BY submitted_at DESC, player_name
+  `).all(room.pin);
+  const evidenceList = evidenceRows.map(row => ({
+    team: row.team,
+    archiveId: row.archiveId,
+    question: row.question,
+    document: row.document,
+    submittedAt: row.submittedAt,
+    scoringStatus: "awaiting_official_rubric",
+    ...JSON.parse(row.result),
+  }));
+  const teamProgress = database.prepare(`
+    SELECT player_name AS team, status, attempt
+    FROM competition_submissions AS cs
+    WHERE room_pin = ? AND stage_id = 'r4'
+      AND attempt = (SELECT MAX(attempt) FROM competition_submissions WHERE room_pin = cs.room_pin AND player_name = cs.player_name AND stage_id = 'r4')
+    ORDER BY player_name
+  `).all(room.pin);
+  return {
+    ...state,
+    ...jobs,
+    evidenceSubmissions: evidenceList.length,
+    evidenceList,
+    teamProgress,
+    redScoringStatus: "awaiting_official_rubric",
+    gradingConfigured: gradingReady(),
+  };
 }
 
 export function roundFourAction(body) {
