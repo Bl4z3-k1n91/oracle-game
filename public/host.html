@@ -28,6 +28,7 @@
             <header><span class="eyebrow">Round 1</span><h3>Rebuild the Memory</h3></header>
             <p id="ragtron-status" class="host-round-status" role="status">Loading round status…</p>
             <div class="host-round-actions">
+              <button id="r1-prepare" class="btn btn--ghost" type="button" disabled>Prepare kit</button>
               <button id="r1-start" class="btn btn--primary" type="button" disabled>Start Round 1</button>
               <button id="ragtron-finish" class="btn btn--ghost" type="button" disabled>Close and publish</button>
               <a id="ragtron-projector" class="host-board-link" target="_blank" rel="noopener">Leaderboard</a>
@@ -37,8 +38,10 @@
             <header><span class="eyebrow">Round 2</span><h3>Find the Sabotage</h3></header>
             <p id="ragtron-r2-status" class="host-round-status" role="status">Loading round status…</p>
             <div class="host-round-actions">
+              <button id="r2-prepare" class="btn btn--ghost" type="button" disabled>Verify grader</button>
               <button id="r2-unlock" class="btn btn--primary" type="button" disabled>Unlock Round 2</button>
-              <button id="ragtron-r2-finish" class="btn btn--ghost" type="button" disabled>Close and publish</button>
+              <button id="ragtron-r2-finish" class="btn btn--ghost" type="button" disabled>Close Round 2</button>
+              <button id="ragtron-r2-publish" class="btn btn--primary" type="button" disabled>Publish scores</button>
               <a id="ragtron-r2-projector" class="host-board-link" target="_blank" rel="noopener">Leaderboard</a>
             </div>
           </article>
@@ -47,6 +50,7 @@
             <p id="r3-status" class="host-round-status" role="status">Loading round status…</p>
             <div id="r3-team-progress" class="host-round-progress" hidden></div>
             <div class="host-round-actions">
+              <button id="r3-prepare" class="btn btn--ghost" type="button" disabled>Prepare kit</button>
               <button id="r3-start" class="btn btn--primary" type="button" disabled>Start Round 3</button>
               <button id="r3-finish" class="btn btn--ghost" type="button" disabled>Finish Round 3</button>
               <button id="r3-publish" class="btn btn--primary" type="button" disabled>Publish scores</button>
@@ -56,8 +60,15 @@
           <article class="card host-round" data-round="r4">
             <header><span class="eyebrow">Round 4</span><h3>Red vs Blue</h3></header>
             <p id="r4-status" class="host-round-status" role="status">Publish Round 3 to enable the unlock.</p>
+            <div id="r4-team-progress" class="host-round-progress" hidden></div>
+            <details id="r4-evidence-review" class="inspect-detail" hidden>
+              <summary><span class="inspect-title"><b>Red evidence notes</b><span id="r4-evidence-count">0 entries · awaiting_official_rubric</span></span></summary>
+              <div id="r4-evidence-list" class="inspect-content"></div>
+            </details>
             <div class="host-round-actions">
               <button id="r4-unlock" class="btn btn--primary" type="button" disabled>Unlock Round 4</button>
+              <button id="r4-finish" class="btn btn--ghost" type="button" disabled>Close guard submissions</button>
+              <button id="r4-publish" class="btn btn--primary" type="button" disabled>Publish Blue scores</button>
             </div>
           </article>
         </div>

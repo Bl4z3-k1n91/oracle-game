@@ -179,3 +179,65 @@ test("a valid team session cannot submit a notebook issued to another team or ro
     room: alpha.pin, player: alpha.player, teamToken: alpha.teamToken, stage: "submit", manifest, files
   }, 201);
 });
+
+test("existing team with missing session cannot be taken over and recovers only with host token", t => {
+  const host = create(t, "ragtron");
+  const otherHost = create(t, "ragtron");
+  const alpha = join(host, "alpha");
+  // Simulate a missing team_sessions row while game_players still exists.
+  database.prepare("DELETE FROM team_sessions WHERE room_pin = ? AND player_name = ?").run(host.pin, "alpha");
+
+  post(room, { action: "join", pin: host.pin, player: "alpha" }, 409);
+  post(room, { action: "reconnect", ...alpha }, 403);
+  post(room, { action: "recover", pin: host.pin, player: "alpha" }, 401);
+  post(room, { action: "recover", pin: host.pin, player: "alpha", recoveryToken: "forged" }, 403);
+
+  // Only the room host may issue a recovery token.
+  post(room, { action: "issueRecovery", pin: host.pin, player: "alpha" }, 401);
+  post(room, { action: "issueRecovery", pin: host.pin, player: "alpha", hostToken: alpha.teamToken }, 403);
+  post(room, { action: "issueRecovery", pin: host.pin, player: "alpha", hostToken: otherHost.hostToken }, 403);
+  post(room, { action: "issueRecovery", pin: host.pin, player: "absent", hostToken: host.hostToken }, 404);
+
+  const issued = post(room, { action: "issueRecovery", pin: host.pin, player: "alpha", hostToken: host.hostToken });
+  assert.ok(issued.recoveryToken);
+  assert.ok(issued.expiresAt > Date.now());
+
+  const recovered = post(room, { action: "recover", pin: host.pin, player: "alpha", recoveryToken: issued.recoveryToken });
+  assert.ok(recovered.teamToken);
+  assert.notEqual(recovered.teamToken, alpha.teamToken);
+
+  // Recovery token is single-use.
+  post(room, { action: "recover", pin: host.pin, player: "alpha", recoveryToken: issued.recoveryToken }, 409);
+  // Previous token stays invalid; new token works.
+  post(room, { action: "reconnect", ...alpha }, 403);
+  post(room, { action: "reconnect", pin: host.pin, player: "alpha", teamToken: recovered.teamToken });
+
+  // Audit records exist and never expose plaintext secrets.
+  const activity = database.prepare("SELECT event_type, payload FROM game_activity_log WHERE room_pin = ?").all(host.pin);
+  assert.ok(activity.some(row => row.event_type === "team_recovery_issued"));
+  assert.ok(activity.some(row => row.event_type === "team_session_recovered"));
+  const serialized = JSON.stringify(activity);
+  for (const secret of [host.hostToken, alpha.teamToken, issued.recoveryToken, recovered.teamToken]) {
+    assert.ok(!serialized.includes(secret));
+  }
+});
+
+test("host recovery rotates an active session, revokes old token, and rejects expired or replaced tokens", t => {
+  const host = create(t, "ragtron");
+  const alpha = join(host, "alpha");
+
+  const first = post(room, { action: "issueRecovery", pin: host.pin, player: "alpha", hostToken: host.hostToken });
+  const second = post(room, { action: "issueRecovery", pin: host.pin, player: "alpha", hostToken: host.hostToken });
+  post(room, { action: "recover", pin: host.pin, player: "alpha", recoveryToken: first.recoveryToken }, 403);
+
+  const recovered = post(room, { action: "recover", pin: host.pin, player: "alpha", recoveryToken: second.recoveryToken });
+  post(room, { action: "reconnect", ...alpha }, 403);
+  post(room, { action: "reconnect", pin: host.pin, player: "alpha", teamToken: recovered.teamToken });
+
+  const third = post(room, { action: "issueRecovery", pin: host.pin, player: "alpha", hostToken: host.hostToken });
+  database.prepare("UPDATE team_recovery_tokens SET expires_at = ? WHERE room_pin = ? AND player_name = ?").run(Date.now() - 1, host.pin, "alpha");
+  post(room, { action: "recover", pin: host.pin, player: "alpha", recoveryToken: third.recoveryToken }, 410);
+
+  // Deleted/reset room returns 404 (requires backup restoration, not callback recovery).
+  post(room, { action: "recover", pin: "000000", player: "alpha", recoveryToken: third.recoveryToken }, 404);
+});

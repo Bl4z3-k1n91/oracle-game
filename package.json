@@ -5,7 +5,7 @@
   "private": true,
   "scripts": {
     "dev": "node dev-server.js",
-    "build": "node --check dev-server.js && node --check public/app.js && node --check public/template-workspace.js && node --check public/host.js && node --check public/ragtron-board.js",
+    "build": "node --check dev-server.js && node --check public/app.js && node --check public/template-workspace.js && node --check public/host.js && node --check public/ragtron-board.js && node --check public/r3-compiler.js && node --check public/r4-compiler.js && node --check public/ragtron-workspace.js && node --check events/ragtron/zip-read.js",
     "ragtron:prepare": "python -m ragtron.prepare",
     "datasets:publish-private": "node scripts/publish-private-datasets.js",
     "test": "node --test tests/*.test.mjs"

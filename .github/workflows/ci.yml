@@ -1,0 +1,49 @@
+name: RAGtron CI
+
+on:
+  push:
+    branches: ["integrate/**", "round2-hardening", "template-refactor", "main"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  js-and-python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+        env:
+          RAGTRON_PYTHON: python3
+      - run: python3 -m unittest discover -s tests -p "test_*.py" -v
+      - name: Reject tracked private data or secrets
+        run: |
+          if git ls-files | grep -E '^(data/private/|\.env$|\.env\.local$)|\.sqlite$'; then
+            echo "Private data or secret file is tracked in Git!" >&2
+            exit 1
+          fi
+
+  docker-e2e:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: npm ci
+      - run: docker build -f ragtron/r3/Dockerfile.grader -t ragtron-r3-grader:fixture .
+      - run: docker build -f ragtron/r4/Dockerfile.grader -t ragtron-r4-grader:local ragtron/r4
+      - name: Note browser requirement
+        run: echo "Run node scripts/verify-r3-r4-docker.mjs with CHROME_PATH set on a runner with Chrome installed."

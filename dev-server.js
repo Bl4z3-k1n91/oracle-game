@@ -69,11 +69,17 @@ const server = http.createServer(async (req, res) => {
     res.end(JSON.stringify(data));
   };
 
+  // Add baseline security headers
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "no-referrer");
+  res.setHeader("X-Frame-Options", "DENY");
+
   const urlObj = new URL(req.url, `http://${req.headers.host || "localhost"}`);
   let pathname = urlObj.pathname;
 
   // Handle /api/ routes
   if (pathname.startsWith("/api/")) {
+    res.setHeader("Cache-Control", "no-store");
     const routeName = pathname.slice(5).replace(/\.js$/, "");
     const handler = routes[routeName];
 

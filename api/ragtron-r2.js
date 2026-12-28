@@ -21,7 +21,10 @@ export function parseMultipart(body, contentType = "") {
     if (hit[2] !== undefined) { if (hit[1] !== "archive" || archive || /[\\/]|\.\./.test(hit[2])) throw Object.assign(new Error("Unsafe archive filename."), { status: 400 }); archive = value; }
     else { if (Object.hasOwn(fields, hit[1]) || value.length > 256) throw Object.assign(new Error("Invalid multipart field."), { status: 400 }); fields[hit[1]] = value.toString("utf8"); }
   }
-  if (!body.subarray(cursor, cursor + 2).equals(Buffer.from("--")) || cursor + 2 !== body.length) throw Object.assign(new Error("Multipart closing boundary required."), { status: 400 });
+  const hasClosingBoundary = body.subarray(cursor, cursor + 2).equals(Buffer.from("--"));
+  const trailer = body.subarray(cursor + 2);
+  const validTrailer = trailer.length === 0 || (trailer.length === 2 && trailer.equals(Buffer.from("\r\n")));
+  if (!hasClosingBoundary || !validTrailer) throw Object.assign(new Error("Multipart closing boundary required."), { status: 400 });
   if (!archive) throw Object.assign(new Error("Exactly one archive file is required."), { status: 400 }); return { fields, archive };
 }
 export default function handler(req,res){ if(req.method!=="POST") return json(res,405,{error:"POST required"}); try { const {fields,archive}=parseMultipart(req.rawBody,req.headers?.["content-type"]); const value=acceptR2Upload({...fields,archive}); return json(res,202,value); } catch(error){ return json(res,error.status||500,{error:error.status?error.message:"Round 2 upload failed."}); } }

@@ -39,6 +39,21 @@
     "api/scores.js": {
       "maxDuration": 10,
       "regions": ["bom1"]
+    },
+    "api/ragtron.js": {
+      "maxDuration": 60,
+      "regions": ["bom1"],
+      "excludeFiles": "data/private/**"
+    },
+    "api/ragtron-r2.js": {
+      "maxDuration": 60,
+      "regions": ["bom1"],
+      "excludeFiles": "data/private/**"
+    },
+    "api/ragtron-r3.js": {
+      "maxDuration": 60,
+      "regions": ["bom1"],
+      "excludeFiles": "data/private/**"
     }
   },
   "rewrites": [

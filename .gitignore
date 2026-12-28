@@ -9,6 +9,7 @@ data/private/
 /.arena/
 /r1/
 /r2/
+/r4/
 tmp
 __pycache__/
 *.py[cod]

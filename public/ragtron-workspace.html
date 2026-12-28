@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>RAGtron Workspace | No-Code &amp; Low-Code Studio</title>
+  <link rel="stylesheet" href="/vendor/adminator/style.76ee5eee.css">
+  <link rel="stylesheet" href="/host-dashboard.css">
+  <link rel="stylesheet" href="/ragtron-workspace.css">
+</head>
+<body>
+  <main class="ws-shell">
+    <header class="ws-header">
+      <div class="ws-header-main">
+        <span class="eyebrow">RAGTRON · BROWSER WORKSPACE</span>
+        <h1 id="ws-title">Loading workspace…</h1>
+        <div class="ws-meta">
+          <span id="ws-room-badge" class="ws-pill">Room —</span>
+          <span id="ws-team-badge" class="ws-pill">Team —</span>
+          <span id="ws-status-pill" class="ws-pill">—</span>
+          <span id="ws-timer-pill" class="ws-pill">Time: —</span>
+          <span id="ws-draft-pill" class="ws-pill ws-pill--accent">Draft saved</span>
+        </div>
+      </div>
+      <div class="ws-actions">
+        <a class="btn btn--ghost" href="/team.html">R1 / R2 Team Console</a>
+        <button id="ws-signout" class="btn btn--ghost" type="button" hidden>Sign out</button>
+        <button id="ws-refresh" class="btn btn--ghost" type="button">Refresh</button>
+      </div>
+    </header>
+
+    <div id="ws-login-card" class="ws-card" hidden>
+      <h2>Connect your team session</h2>
+      <p>Sign in with your room PIN and team name to open the Round 3 and Round 4 browser workspace. No terminal, Python, or Docker required.</p>
+      <form id="ws-signin-form" class="ws-grid-3">
+        <label class="ws-field">Room PIN<input id="ws-signin-pin" type="text" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" required></label>
+        <label class="ws-field">Team name<input id="ws-signin-team" type="text" maxlength="20" pattern="[a-zA-Z0-9_\-]+" required></label>
+        <label class="ws-field">Existing token or recovery token (optional)<input id="ws-signin-token" type="password" autocomplete="off" placeholder="Leave blank for new team"></label>
+        <div class="ws-actions">
+          <button class="btn btn--primary" type="submit">Join / Connect</button>
+          <button id="ws-recover-btn" class="btn btn--ghost" type="button">Recover with host token</button>
+        </div>
+      </form>
+      <p id="ws-signin-error" role="status"></p>
+    </div>
+
+    <div id="ws-app" hidden>
+      <div class="ws-topbar">
+        <nav class="ws-rounds" aria-label="Competition round selector">
+          <button class="ws-round-btn" type="button" data-ws-round="r3" aria-pressed="true">Round 3 · Hallucination Court</button>
+          <button class="ws-round-btn" type="button" data-ws-round="r4-red" aria-pressed="false">Round 4 Red · Evidence Note</button>
+          <button class="ws-round-btn" type="button" data-ws-round="r4-blue" aria-pressed="false">Round 4 Blue · Defence Guard</button>
+        </nav>
+        <div class="ws-tabs" role="tablist" aria-label="Workspace sections">
+          <button class="ws-tab" role="tab" type="button" data-ws-tab="overview" aria-selected="true">Overview</button>
+          <button class="ws-tab" role="tab" type="button" data-ws-tab="builder" aria-selected="false">Builder</button>
+          <button class="ws-tab" role="tab" type="button" data-ws-tab="practice" aria-selected="false">Practice</button>
+          <button class="ws-tab" role="tab" type="button" data-ws-tab="submission" aria-selected="false">Submission</button>
+          <button class="ws-tab" role="tab" type="button" data-ws-tab="results" aria-selected="false">Results</button>
+          <button class="ws-tab" role="tab" type="button" data-ws-tab="cheatsheet" aria-selected="false">Field Manual</button>
+        </div>
+      </div>
+
+      <div id="ws-banner" class="ws-banner" role="status" hidden></div>
+
+      <section id="ws-content" class="ws-panel" aria-live="polite"></section>
+    </div>
+  </main>
+  <script type="module" src="/ragtron-workspace.js"></script>
+</body>
+</html>

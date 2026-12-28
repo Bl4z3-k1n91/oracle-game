@@ -15,6 +15,7 @@ from zipfile import BadZipFile, ZipFile
 
 MAX_ARCHIVE_BYTES = 1 * 1024 * 1024
 MAX_EXPANDED_BYTES = 2 * 1024 * 1024
+MAX_FILE_BYTES = 512 * 1024
 MAX_FILES = 25
 ALLOWED_SUFFIXES = {".py", ".json", ".yaml", ".yml", ".txt"}
 MANIFEST_NAME = "kit-manifest.json"
@@ -25,8 +26,21 @@ class ArchiveError(ValueError):
 
 
 def _safe_name(name: str) -> PurePosixPath:
+    if (
+        not name
+        or "\\" in name
+        or "\0" in name
+        or any(ord(ch) < 32 or ord(ch) == 127 for ch in name)
+        or (len(name) >= 2 and name[1] == ":" and name[0].isalpha())
+        or name.startswith("//")
+    ):
+        raise ArchiveError("archive contains an unsafe path")
+    try:
+        name.encode("utf-8", errors="strict")
+    except UnicodeEncodeError as error:
+        raise ArchiveError("archive contains an invalid unicode path") from error
     path = PurePosixPath(name)
-    if not name or "\\" in name or path.is_absolute() or ".." in path.parts or path == PurePosixPath("."):
+    if path.is_absolute() or ".." in path.parts or path == PurePosixPath("."):
         raise ArchiveError("archive contains an unsafe path")
     return path
 
@@ -53,15 +67,18 @@ def inspect_archive(archive: Path) -> dict[str, Any]:
             if len(infos) == 0 or len(infos) > MAX_FILES:
                 raise ArchiveError("archive has an invalid file count")
             seen: set[str] = set()
+            seen_lower: set[str] = set()
             total_size = 0
             manifest: dict[str, Any] | None = None
             files: list[dict[str, Any]] = []
             for info in infos:
                 path = _safe_name(info.filename)
                 name = path.as_posix()
-                if name in seen:
+                lowered = name.lower()
+                if name in seen or lowered in seen_lower:
                     raise ArchiveError("archive contains duplicate paths")
                 seen.add(name)
+                seen_lower.add(lowered)
                 mode = info.external_attr >> 16
                 if stat.S_ISLNK(mode):
                     raise ArchiveError("archive contains a symbolic link")
@@ -69,6 +86,8 @@ def inspect_archive(archive: Path) -> dict[str, Any]:
                     raise ArchiveError("encrypted archives are not accepted")
                 if not _allowed_file(path):
                     raise ArchiveError("archive contains a file outside the allowed layout")
+                if info.file_size > MAX_FILE_BYTES:
+                    raise ArchiveError("archive contains an oversized individual file")
                 total_size += info.file_size
                 if total_size > MAX_EXPANDED_BYTES:
                     raise ArchiveError("archive exceeds the 2 MiB expanded limit")

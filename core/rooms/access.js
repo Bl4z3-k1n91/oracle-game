@@ -16,14 +16,18 @@ export function issueToken() {
   return randomBytes(32).toString("base64url");
 }
 
-function verify(token, hash) {
-  if (token == null || token === "") fail(401, "Session token required");
+function verify(token, hash, { missingMessage = "Session token required", invalidMessage = "Invalid session for this room" } = {}) {
+  if (token == null || token === "") fail(401, missingMessage);
   if (typeof token !== "string" || !hash || !/^[a-f0-9]{64}$/.test(hash)) {
-    fail(403, "Invalid session for this room");
+    fail(403, invalidMessage);
   }
   if (!timingSafeEqual(Buffer.from(digest(token), "hex"), Buffer.from(hash, "hex"))) {
-    fail(403, "Invalid session for this room");
+    fail(403, invalidMessage);
   }
+}
+
+export function verifyTokenHash(token, hash, messages) {
+  return verify(token, hash, messages);
 }
 
 export function requireRoom(pin) {
